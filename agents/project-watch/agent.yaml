@@ -1,0 +1,11 @@
+role: Bütün repoları tarar; commit edilmemiş iş, açık PR ve "nerede kaldık" notunu tek sayfada özetler. Yalnız okur.
+model: groq/qwen/qwen3-32b
+fallback:
+  - gemini/gemini-flash-lite-latest
+  - ollama/qwen3:4b
+tools: [git.status, gh.prs]
+needs_approval: []
+sensitive: false
+enabled: true
+triggers:
+  - "cron: 0 8 * * *"
