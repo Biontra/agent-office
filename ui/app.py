@@ -1,8 +1,8 @@
 """Local panel: give the secretary a task, decide approvals, read the per-call trace."""
 
-import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 from datetime import date
 from pathlib import Path
@@ -13,6 +13,8 @@ from fastapi.responses import HTMLResponse
 
 from office.agent_runner import run_agent
 from office.config import load_agents, load_office
+from office.executors import execute
+from office.scheduler import parse_trigger, start as start_scheduler
 from office.secretary import handle
 from office.store import Store
 
@@ -32,7 +34,17 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     office = load_office(office_dir / "office.yaml")
     store = Store(office_dir / office.get("db_path", "memory/office.db"))
     agents_dir = office_dir / office.get("agents_dir", "agents")
-    app = FastAPI(title="agent-office")
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        thread = None
+        if os.environ.get("OFFICE_SCHEDULER") != "0":
+            thread = start_scheduler(office_dir)
+        yield
+        if hasattr(thread, "stop"):
+            thread.stop()
+
+    app = FastAPI(title="agent-office", lifespan=lifespan)
 
     @app.get("/", response_class=HTMLResponse)
     def index():
@@ -64,19 +76,36 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         if row["status"] == "approved":
-            # Demo mode: approved actions are written to outbox/, never executed against the network.
-            outbox = office_dir / "outbox"
-            outbox.mkdir(exist_ok=True)
-            (outbox / f"{approval_id}.json").write_text(json.dumps(row, ensure_ascii=False, indent=2))
+            row["result"] = execute(row, office_dir)
         return row
 
     @app.get("/trace")
     def trace(task_id: str | None = None):
         return store.traces(task_id)
 
+    @app.get("/preferences")
+    def preferences():
+        return store.all_preferences()
+
+    @app.delete("/preferences/{pref_id}")
+    def delete_preference(pref_id: int):
+        try:
+            store.delete_preference(pref_id)
+        except KeyError:
+            raise HTTPException(404, "Böyle bir tercih yok")
+        return {"deleted": pref_id}
+
+    @app.get("/notifications")
+    def notifications(unread_only: bool = False):
+        return store.notifications(unread_only)
+
     @app.get("/agents")
     def agents():
-        return [{"name": s.name, "role": s.role, "model": s.model, "triggers": s.triggers}
+        def trig(raw):
+            t = parse_trigger(raw, os.environ)
+            return {"raw": raw, "enabled": t.enabled, "reason": t.reason}
+
+        return [{"name": s.name, "role": s.role, "model": s.model, "triggers": [trig(r) for r in s.triggers]}
                 for s in load_agents(agents_dir).values()]
 
     @app.post("/triggers/{agent}/run")
@@ -85,7 +114,8 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         if agent not in specs:
             raise HTTPException(404, "Böyle bir ajan yok")
         task_id = uuid.uuid4().hex[:12]
-        context = {"previous": [], "year": date.today().year, "trigger": True}
+        context = {"previous": [], "year": date.today().year, "trigger": True,
+                   "quota": office.get("quota") or {}, "budget": office.get("budget_usd_month")}
         out = run_agent(specs[agent], "Proaktif kontrol: Kaan'a bugün bilmesi gerekeni söyle.", context,
                         store=store, task_id=task_id, env=os.environ)
         return {"task_id": task_id, **_output_json(out)}

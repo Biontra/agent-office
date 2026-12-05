@@ -28,6 +28,12 @@
 <h2>Onay bekleyenler</h2>
 <table><thead><tr><th>#</th><th>Ne</th><th>Ajan</th><th>Kaynak</th><th>Neden</th><th></th></tr></thead><tbody id="approvals"></tbody></table>
 
+<h2>Tercihler</h2>
+<table><thead><tr><th>#</th><th>Ajan</th><th>Tercih</th><th></th></tr></thead><tbody id="prefs"></tbody></table>
+
+<h2>Bildirimler</h2>
+<table><thead><tr><th>Zaman</th><th>Ajan</th><th>Mesaj</th></tr></thead><tbody id="notes"></tbody></table>
+
 <h2>Ajanlar</h2>
 <table><thead><tr><th>Ajan</th><th>Model</th><th>Tetik</th><th></th></tr></thead><tbody id="agents"></tbody></table>
 
@@ -54,7 +60,15 @@ async function loadTrace(taskId) {
 }
 async function loadAgents() {
   const rows = await api("/agents");
-  $("agents").innerHTML = rows.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.model)}</td><td>${esc(a.triggers.join(", "))}</td><td><button data-run="${esc(a.name)}">Şimdi çalıştır</button></td></tr>`).join("");
+  $("agents").innerHTML = rows.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.model)}</td><td>${a.triggers.map((t) => t.enabled ? esc(t.raw) + (t.reason ? ` <span class="muted">(${esc(t.reason)})</span>` : "") : `<span class="muted">${esc(t.raw)} - kapalı: ${esc(t.reason)}</span>`).join("<br>")}</td><td><button data-run="${esc(a.name)}">Şimdi çalıştır</button></td></tr>`).join("");
+}
+async function loadPrefs() {
+  const rows = await api("/preferences");
+  $("prefs").innerHTML = rows.map((p) => `<tr><td>${p.id}</td><td>${esc(p.agent || "genel")}</td><td>${esc(p.text)}</td><td><button data-pref="${p.id}">Sil</button></td></tr>`).join("") || `<tr><td colspan="4" class="muted">Yok</td></tr>`;
+}
+async function loadNotes() {
+  const rows = await api("/notifications");
+  $("notes").innerHTML = rows.slice().reverse().map((n) => `<tr><td>${esc(n.ts)}</td><td>${esc(n.agent)}</td><td>${esc(n.text)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Yok</td></tr>`;
 }
 function show(text) { $("reply").hidden = false; $("reply").textContent = text; }
 $("task").addEventListener("submit", async (e) => {
@@ -64,11 +78,12 @@ $("task").addEventListener("submit", async (e) => {
     const r = await api("/task", {sentence: $("sentence").value});
     show(r.text); await loadTrace(r.task_id);
   } catch (err) { show("Hata: " + err.message); }
-  $("busy").textContent = ""; loadApprovals();
+  $("busy").textContent = ""; loadApprovals(); loadPrefs(); loadNotes();
 });
 document.addEventListener("click", async (e) => {
   const b = e.target;
   if (b.dataset.id) { await api(`/approvals/${b.dataset.id}`, {approved: b.dataset.ok === "1"}); loadApprovals(); }
+  if (b.dataset.pref) { await fetch(`/preferences/${b.dataset.pref}`, {method: "DELETE"}); loadPrefs(); }
   if (b.dataset.run) {
     b.disabled = true;
     try { const r = await api(`/triggers/${b.dataset.run}/run`, {}); show(`${r.agent}:\n${r.text}`); await loadTrace(r.task_id); }
@@ -76,7 +91,7 @@ document.addEventListener("click", async (e) => {
     b.disabled = false; loadApprovals();
   }
 });
-loadApprovals(); loadAgents(); loadTrace();
+loadApprovals(); loadAgents(); loadTrace(); loadPrefs(); loadNotes();
 </script>
 </body>
 </html>

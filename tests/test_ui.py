@@ -36,7 +36,8 @@ def test_empty_sentence_rejected(tmp_path):
 def test_approve_send_writes_outbox_not_network(tmp_path, monkeypatch):
     office = make_office(tmp_path)
     store = Store(office / "memory" / "office.db")
-    aid = store.add_approval("t", "inbox", "send", {"to": "mentor@nexa.org"}, "taslak", "agent")
+    aid = store.add_approval("t", "inbox", "send", {"to": "mentor@nexa.org", "subject": "s", "body": "b"},
+                             "taslak", "agent")
 
     import socket
 
@@ -48,9 +49,19 @@ def test_approve_send_writes_outbox_not_network(tmp_path, monkeypatch):
     assert [a["id"] for a in c.get("/approvals").json()] == [aid]
     r = c.post(f"/approvals/{aid}", json={"approved": True})
     assert r.status_code == 200 and r.json()["status"] == "approved"
-    written = json.loads((office / "outbox" / f"{aid}.json").read_text())
-    assert written["action"] == "send" and written["payload"] == {"to": "mentor@nexa.org"}
+    assert "To: mentor@nexa.org" in (office / "outbox" / f"{aid}.eml").read_text()
     assert c.get("/approvals").json() == []
+
+
+def test_approve_executes_and_returns_result(tmp_path):
+    office = make_office(tmp_path)
+    store = Store(office / "memory" / "office.db")
+    aid = store.add_approval("t", "a", "cancel_subscription", {"x": 1}, "r", "user")
+    c = client_for(office, lambda s, **k: None)
+    body = c.post(f"/approvals/{aid}", json={"approved": True}).json()
+    assert body["status"] == "approved" and body["result"] == "uygulanmadı: ofis bu eylemi yapmaz"
+    written = json.loads((office / "outbox" / f"{aid}.json").read_text())
+    assert written["action"] == "cancel_subscription"
 
 
 def test_reject_writes_nothing(tmp_path):
@@ -82,3 +93,56 @@ def test_index_served(tmp_path):
 def test_trigger_unknown_agent_404(tmp_path):
     r = client_for(make_office(tmp_path), lambda s, **k: None).post("/triggers/ghost/run")
     assert r.status_code == 404
+
+
+def test_preferences_endpoints(tmp_path):
+    office = make_office(tmp_path)
+    store = Store(office / "memory" / "office.db")
+    pid = store.add_preference("Kısa yaz")
+    c = client_for(office, lambda s, **k: None)
+    assert [p["text"] for p in c.get("/preferences").json()] == ["Kısa yaz"]
+    assert c.delete(f"/preferences/{pid}").status_code == 200
+    assert c.get("/preferences").json() == []
+    assert c.delete(f"/preferences/{pid}").status_code == 404
+
+
+def test_notifications_endpoint(tmp_path):
+    office = make_office(tmp_path)
+    Store(office / "memory" / "office.db").add_notification("a", "Yeni sonuç hazır, panele bak.", "t")
+    c = client_for(office, lambda s, **k: None)
+    assert c.get("/notifications").json()[0]["text"] == "Yeni sonuç hazır, panele bak."
+
+
+def test_approve_unwritable_calendar_returns_200(tmp_path, monkeypatch):
+    office = make_office(tmp_path)
+    monkeypatch.setenv("CALENDAR_ICS", str(tmp_path / "yok" / "cal.ics"))
+    payload = {"summary": "x", "start": "2026-12-10T10:00:00", "end": "2026-12-10T11:00:00"}
+    aid = Store(office / "memory" / "office.db").add_approval("t", "a", "calendar_write", payload, "r", "agent")
+    r = client_for(office, lambda s, **k: None).post(f"/approvals/{aid}", json={"approved": True})
+    assert r.status_code == 200 and r.json()["result"] == "uygulanmadı: takvim yazılamadı"
+
+
+def test_agents_lists_trigger_state(tmp_path, monkeypatch):
+    office = make_office(tmp_path)
+    (office / "agents" / "a" / "agent.yaml").write_text(
+        "role: r\nmodel: groq/a\ntriggers:\n  - \"cron: 0 9 * * *\"\n  - \"event: new_file:${NOPE_DIR}\"\n")
+    monkeypatch.delenv("NOPE_DIR", raising=False)
+    rows = client_for(office, lambda s, **k: None).get("/agents").json()
+    trig = [r for r in rows if r["name"] == "a"][0]["triggers"]
+    assert trig[0] == {"raw": "cron: 0 9 * * *", "enabled": True, "reason": ""}
+    assert trig[1]["enabled"] is False and trig[1]["reason"] == "NOPE_DIR yok"
+
+
+def test_scheduler_not_started_when_disabled(tmp_path, monkeypatch):
+    import ui.app as ui_app
+    started = []
+    monkeypatch.setattr(ui_app, "start_scheduler", lambda *a, **k: started.append(1))
+    office = make_office(tmp_path)
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    with TestClient(create_app(office_dir=office, handler=lambda s, **k: None, load_env=False)):
+        pass
+    assert started == []
+    monkeypatch.setenv("OFFICE_SCHEDULER", "1")
+    with TestClient(create_app(office_dir=office, handler=lambda s, **k: None, load_env=False)):
+        pass
+    assert started == [1]
