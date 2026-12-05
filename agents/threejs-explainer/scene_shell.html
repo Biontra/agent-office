@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.170.0/; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; form-action 'none'">
+<title>__TITLE__</title>
+<style>
+  html, body { margin: 0; background: #000; height: 100%; overflow: hidden; }
+  #stage { position: absolute; left: 50%; top: 50%; transform-origin: center; }
+  canvas { display: block; width: 1080px; height: 1920px; }
+  #rec { position: fixed; right: 16px; bottom: 16px; padding: 10px 16px; font: 16px system-ui, sans-serif;
+         background: #fff; color: #000; border: 0; border-radius: 8px; cursor: pointer; z-index: 10; }
+</style>
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="stage"><canvas id="c" width="1080" height="1920"></canvas></div>
+<button id="rec" type="button">Videoya kaydet</button>
+<script type="module">
+import * as THREE from "three";
+window.SCENE_SECONDS = __SECONDS__;
+const TITLE = __TITLE_JSON__;
+
+/* ---- model gövdesi başlangıç ---- */
+__SCENE_JS__
+/* ---- model gövdesi bitiş ---- */
+
+const canvas = document.getElementById("c");
+const stage = document.getElementById("stage");
+function fit() {
+  const s = Math.min(innerWidth / 1080, innerHeight / 1920);
+  stage.style.transform = `translate(-50%, -50%) scale(${s})`;
+}
+addEventListener("resize", fit); fit();
+
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(1080, 1920, false);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1080 / 1920, 0.1, 100);
+buildScene(THREE, scene, camera, renderer);
+
+const fixed = new URLSearchParams(location.search).get("t");
+let start = performance.now();
+let recorder = null;
+
+function frame(now) {
+  const t = fixed !== null ? Math.max(0, parseFloat(fixed) || 0) : Math.min((now - start) / 1000, window.SCENE_SECONDS);
+  update(t);
+  renderer.render(scene, camera);
+  if (fixed !== null) return;
+  if (t >= window.SCENE_SECONDS) {
+    if (recorder && recorder.state === "recording") recorder.stop();
+    return;
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+
+document.getElementById("rec").addEventListener("click", () => {
+  if (recorder && recorder.state === "recording") return;
+  const chunks = [];
+  recorder = new MediaRecorder(canvas.captureStream(30), { mimeType: "video/webm" });
+  recorder.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(chunks, { type: "video/webm" }));
+    a.download = TITLE.replace(/[^\w\-]+/g, "_") + ".webm";
+    a.click();
+  };
+  recorder.start();
+  start = performance.now();
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>
