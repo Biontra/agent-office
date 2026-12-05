@@ -6,3 +6,7 @@ outbox/
 __pycache__/
 .superpowers/
 .pytest_cache/
+
+# personal lecture data
+memory/transcripts/
+memory/notes/

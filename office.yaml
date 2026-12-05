@@ -6,3 +6,11 @@ secretary:
   fallback:
     - gemini/gemini-flash-lite-latest
     - ollama/qwen3:4b
+  triggers:
+    - "cron: 0 8 * * 1"  # Pazartesi CEO brifingi
+quota:  # değerler sağlayıcı sayfalarından doğrulanmadı (docs/agents/quota-watch.md)
+  openrouter: {daily_requests: 50}
+  groq: {daily_requests: 1000}
+  gemini: {daily_requests: 250}
+  cohere: {monthly_requests: 1000}
+  cloudflare: {daily_requests: 300}

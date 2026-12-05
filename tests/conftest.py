@@ -13,3 +13,8 @@ def fake_response(text, tokens_in=10, tokens_out=5):
         "choices": [{"message": {"content": text}}],
         "usage": {"prompt_tokens": tokens_in, "completion_tokens": tokens_out},
     }
+
+
+@pytest.fixture(autouse=True)
+def no_scheduler_thread(monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")

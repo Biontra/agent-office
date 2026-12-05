@@ -5,6 +5,7 @@ import pytest
 
 from office.config import load_agents
 from office.secretary import FIXED_QUESTION, handle, make_plan
+from office.store import Store
 from tests.conftest import fake_response
 
 ECHO = Path(__file__).parent / "fixtures" / "agents" / "echo"
@@ -21,7 +22,8 @@ def make_office(tmp_path, agents=("a", "b"), sensitive=(), quality_gate=False):
         (d / "tools.py").write_text((ECHO / "tools.py").read_text())
         (d / "prompt.md").write_text(f"AJAN {name}")
         (d / "agent.yaml").write_text(
-            f"role: {name} rolü\nmodel: groq/{name}\nsensitive: {str(name in sensitive).lower()}\n")
+            f"role: {name} rolü\nmodel: {'ollama' if name in sensitive else 'groq'}/{name}\n"
+            f"sensitive: {str(name in sensitive).lower()}\n")
     return tmp_path
 
 
@@ -112,6 +114,27 @@ def test_sensitive_agent_forces_local_merge(tmp_path):
     gate_models = [m for k, m, _ in fake.log if k == "quality-gate"]
     assert merge_models and all(m.startswith("ollama/") for m in merge_models)
     assert gate_models and all(m.startswith("ollama/") for m in gate_models)
+
+
+def test_sensitive_output_stays_from_cloud_agent(tmp_path):
+    office = make_office(tmp_path, sensitive=("b",))
+    fake = FakeModels(route(("b", "mail oku"), ("a", "plan yap")),
+                      agent_text=lambda agent: "GIZLI-MAIL" if agent == "b" else "acik")
+    handle("mail oku sonra plan yap", office_dir=office, call=fake, env=ENV)
+    user_a = next(u for k, _, u in fake.log if k == "a")
+    assert "GIZLI-MAIL" not in user_a
+
+
+def test_sensitivity_propagates_through_local_reader(tmp_path):
+    office = make_office(tmp_path, agents=("a", "b", "c"), sensitive=("b",))
+    (office / "agents" / "c" / "agent.yaml").write_text("role: c\nmodel: ollama/c\n")  # local, not flagged
+    fake = FakeModels(route(("b", "oku"), ("c", "özetle"), ("a", "plan yap")),
+                      agent_text=lambda agent: {"b": "GIZLI-B", "c": "YANKI-C"}.get(agent, "acik"))
+    reply = handle("mail oku, özetle, plan yap", office_dir=office, call=fake, env=ENV)
+    user_a = next(u for k, _, u in fake.log if k == "a")
+    assert "GIZLI-B" not in user_a and "YANKI-C" not in user_a
+    user_c = next(u for k, _, u in fake.log if k == "c")
+    assert "GIZLI-B" in user_c
 
 
 def test_delete_requires_approval(tmp_path):
@@ -234,5 +257,53 @@ def test_failed_merge_text_not_checked_as_draft(tmp_path):
         return inner(model, messages, **kw)
 
     reply = handle("iş", office_dir=office, call=call, env=ENV)
-    assert reply.text.startswith("Hiçbir modele ulaşamadım: groq/gpt-oss-120b")
+    assert reply.text.startswith("Hiçbir modele ulaşamadım: hata: groq/gpt-oss-120b")
     assert "uydurma olabilir: 120" not in reply.text
+
+
+def remember(answer, agent=""):
+    return {"kind": "remember", "answer": answer, "agent": agent}
+
+
+def test_remember_plan_stores_preference(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(remember("Pazartesi sabah toplantı koyma", "b"))
+    reply = handle("Bundan sonra Pazartesi sabah toplantı koyma", office_dir=office, call=fake, env=ENV)
+    assert reply.text == "Not aldım: Pazartesi sabah toplantı koyma"
+    assert fake.agents_run() == [] and reply.outputs == []
+    prefs = Store(office / "memory" / "office.db").preferences_for("b")
+    assert [(p["text"], p["agent"]) for p in prefs] == [("Pazartesi sabah toplantı koyma", "b")]
+
+
+def test_remember_unknown_agent_is_global(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(remember("Kısa yaz", "ghost"))
+    handle("Hep Kısa yaz", office_dir=office, call=fake, env=ENV)
+    prefs = Store(office / "memory" / "office.db").preferences_for("a")
+    assert [(p["text"], p["agent"]) for p in prefs] == [("Kısa yaz", None)]
+
+
+def test_remember_uses_kaan_sentence_when_summary_differs(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(remember("Kullanıcı kısalığı sever"))
+    reply = handle("Bundan sonra hep kısa yaz", office_dir=office, call=fake, env=ENV)
+    assert reply.text == "Not aldım: Bundan sonra hep kısa yaz"
+    assert Store(office / "memory" / "office.db").preferences_for(None)[0]["text"] == "Bundan sonra hep kısa yaz"
+
+
+def test_remember_without_text_asks(tmp_path):
+    plan = make_plan("x", load_agents(make_office(tmp_path) / "agents"),
+                     store=Store(tmp_path / "s.db"), task_id="t", call=FakeModels(remember("")), env=ENV)
+    assert plan.kind == "ask"
+
+
+def test_marker_covered_by_agent_proposal(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(route(("a", "takvime koy")), agent_text="ACTION: calendar_write")
+    reply = handle("yarın 10'a takvime koy", office_dir=office, call=fake, env=ENV)
+    store = Store(office / "memory" / "office.db")
+    rows = store.approvals()
+    assert [r["agent"] for r in rows] == ["a"]
+    assert reply.pending_approvals == [rows[0]["id"]]
+    covered = store.approvals("covered")
+    assert len(covered) == 1 and covered[0]["agent"] == "secretary" and covered[0]["action"] == "calendar_write"

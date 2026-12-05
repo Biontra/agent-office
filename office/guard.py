@@ -6,7 +6,7 @@ The model never decides whether an irreversible action may run; this module does
 import html
 import re
 
-IRREVERSIBLE = {"send", "delete", "calendar_write", "pay", "cancel_subscription"}
+IRREVERSIBLE = {"send", "delete", "calendar_write", "pay", "cancel_subscription", "video_cut"}
 
 # Single-word stems: a token starting with the stem is risky unless it is a negated
 # participle ("gönderilmemiş", "ödenmemiş") or a known unrelated word.

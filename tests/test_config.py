@@ -29,3 +29,15 @@ def test_load_office_reads_yaml(tmp_path):
     p = tmp_path / "office.yaml"
     p.write_text("budget_usd_month: 5\nsecretary: {model: m, fallback: [f]}\n")
     assert load_office(p)["secretary"]["fallback"] == ["f"]
+
+
+def test_sensitive_agent_cloud_model_rejected(tmp_path):
+    write_agent(tmp_path, "inbox", "role: r\nmodel: ollama/llama3.2:3b\nfallback: [groq/x]\nsensitive: true\n")
+    with pytest.raises(ValueError, match="inbox: hassas ajan yalnız yerel model kullanır"):
+        load_agents(tmp_path)
+
+
+def test_sensitive_agent_local_chain_accepted(tmp_path):
+    write_agent(tmp_path, "ok", "role: r\nmodel: ollama/a\nfallback: [ollama/b]\nsensitive: true\n")
+    agents = load_agents(tmp_path)
+    assert agents["ok"].sensitive is True and agents["ok"].chain == ["ollama/a", "ollama/b"]

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import litellm
 
 from office.store import Store
+from office.usage import provider_calls_month, provider_calls_today
 
 PROVIDER_KEYS = {
     "gemini": ("GEMINI_API_KEY",),
@@ -30,9 +31,20 @@ class ModelResult:
 
 
 class NoModelAvailable(RuntimeError):
-    def __init__(self, tried: list[str]):
+    def __init__(self, tried: list[str], no_key: list[str] | None = None, quota: list[str] | None = None,
+                 errors: list[str] | None = None):
         self.tried = list(tried)
-        super().__init__("Hiçbir modele ulaşamadım: " + ", ".join(self.tried))
+        self.no_key = list(no_key or [])
+        self.quota = list(quota or [])
+        self.errors = list(errors or [])
+        parts = []
+        if self.no_key:
+            parts.append("atlandı (anahtar yok): " + ", ".join(self.no_key))
+        if self.quota:
+            parts.append("atlandı (kota): " + ", ".join(self.quota))
+        if self.errors:
+            parts.append("hata: " + ", ".join(self.errors))
+        super().__init__("Hiçbir modele ulaşamadım: " + ("; ".join(parts) if parts else ", ".join(self.tried)))
 
 
 def provider_of(model: str) -> str:
@@ -90,16 +102,36 @@ def _budget(env) -> float:
         return DEFAULT_BUDGET_USD
 
 
+def _quota_spent(model: str, limits: dict | None, today: dict[str, int], month: dict[str, int]) -> bool:
+    provider = provider_of(model)
+    cfg = (limits or {}).get(provider)
+    if not isinstance(cfg, dict):
+        return False
+    daily, monthly = cfg.get("daily_requests"), cfg.get("monthly_requests")
+    if isinstance(daily, int) and today.get(provider, 0) >= daily:
+        return True
+    return isinstance(monthly, int) and month.get(provider, 0) >= monthly
+
+
 def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: str, agent: str,
-             call=None, env=None) -> ModelResult:
+             call=None, env=None, limits: dict | None = None, budget: float | None = None) -> ModelResult:
     call = call or litellm.completion
     env = os.environ if env is None else env
     candidates = list(chain)
-    if store.month_cost() >= _budget(env):
+    if store.month_cost() >= (budget if budget is not None else _budget(env)):
         candidates = [m for m in candidates if is_local(m)]
+    today_calls = provider_calls_today(store) if limits else {}
+    month_calls = provider_calls_month(store) if limits else {}
+    no_key: list[str] = []
+    skipped_quota: list[str] = []
+    errors: list[str] = []
     attempted = False
     for model in candidates:
         if not provider_has_key(model, env):
+            no_key.append(model)
+            continue
+        if _quota_spent(model, limits, today_calls, month_calls):
+            skipped_quota.append(model)
             continue
         attempted = True
         start = time.monotonic()
@@ -108,6 +140,7 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
             text, tin, tout = _parse(resp)
         except Exception:
             store.log_trace(task_id, agent, model, 0, 0, time.monotonic() - start, 0.0, "error")
+            errors.append(model)
             continue
         seconds = time.monotonic() - start
         cost = _cost(resp)
@@ -115,4 +148,4 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
         return ModelResult(text, model, tin, tout, seconds, cost)
     if not attempted:
         store.log_trace(task_id, agent, ",".join(chain), 0, 0, 0.0, 0.0, "error")
-    raise NoModelAvailable(chain)
+    raise NoModelAvailable(chain, no_key, skipped_quota, errors)

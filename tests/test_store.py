@@ -13,3 +13,54 @@ def test_trace_and_month_cost(store):
     assert len(store.traces("t1")) == 1
     assert len(store.traces()) == 2
     assert abs(store.month_cost() - 0.75) < 1e-9
+
+
+def test_preferences_global_and_agent(store):
+    store.add_preference("Pazartesi sabah toplantı koyma", "planner")
+    store.add_preference("Kısa yaz")
+    assert [p["text"] for p in store.preferences_for("planner")] == ["Pazartesi sabah toplantı koyma", "Kısa yaz"]
+    assert [p["text"] for p in store.preferences_for("inbox")] == ["Kısa yaz"]
+
+
+def test_delete_preference(store):
+    pid = store.add_preference("Kısa yaz")
+    store.delete_preference(pid)
+    assert store.preferences_for(None) == []
+
+
+def test_delete_unknown_preference_raises(store):
+    import pytest
+    with pytest.raises(KeyError):
+        store.delete_preference(999)
+
+
+def test_session_roundtrip(store):
+    sid = store.open_session("physics-partner", {"step": 2})
+    assert store.active_session()["state"] == {"step": 2}
+    store.update_session(sid, status="suspended")
+    assert store.active_session() is None
+    assert store.suspended_session("physics-partner")["id"] == sid
+    store.update_session(sid, state={"step": 3})
+    assert store.suspended_session("physics-partner")["state"] == {"step": 3}
+    assert store.suspended_session("other") is None
+
+
+def test_mark_seen_once(store):
+    assert store.mark_seen("k") is True
+    assert store.mark_seen("k") is False
+    assert store.was_seen("k") and not store.was_seen("z")
+
+
+def test_notifications_unread_filter(store):
+    nid = store.add_notification("planner", "Yeni sonuç hazır, panele bak.", "t1")
+    assert store.notifications(unread_only=True)[0]["id"] == nid
+    with store._conn() as c:
+        c.execute("UPDATE notifications SET read=1")
+    assert store.notifications(unread_only=True) == []
+    assert len(store.notifications()) == 1
+
+
+def test_set_approval_status(store):
+    aid = store.add_approval("t", "a", "send", {}, "r", "agent")
+    store.set_approval_status(aid, "executed")
+    assert store.approvals() == [] and store.approvals("executed")[0]["id"] == aid

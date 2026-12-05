@@ -5,6 +5,8 @@ from pathlib import Path
 
 import yaml
 
+from office.models import is_local
+
 REQUIRED = ("role", "model")
 
 
@@ -19,6 +21,8 @@ class AgentSpec:
     sensitive: bool = False
     enabled: bool = True
     triggers: list[str] = field(default_factory=list)
+    skills: list[str] = field(default_factory=list)
+    handoff_only: bool = False
     dir: Path = Path(".")
 
     @property
@@ -44,8 +48,12 @@ def load_agents(agents_dir: Path) -> dict[str, AgentSpec]:
             sensitive=bool(data.get("sensitive", False)),
             enabled=bool(data.get("enabled", True)),
             triggers=list(data.get("triggers") or []),
+            skills=list(data.get("skills") or []),
+            handoff_only=bool(data.get("handoff_only", False)),
             dir=yml.parent,
         )
+        if spec.sensitive and not all(is_local(m) for m in spec.chain):
+            raise ValueError(f"{spec.name}: hassas ajan yalnız yerel model kullanır")
         if spec.enabled:
             agents[spec.name] = spec
     return agents
