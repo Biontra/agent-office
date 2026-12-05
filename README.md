@@ -8,7 +8,7 @@
 <h1 align="center">agent-office</h1>
 
 <p align="center">
-  You write one sentence. A secretary splits it, twelve specialist agents do the work on free models,<br>
+  You write one sentence. A secretary splits it, twelve specialist agents do the work on free models,
   and anything that sends, deletes, pays or writes to your calendar waits in a queue for your click.
 </p>
 
@@ -17,9 +17,9 @@
   <br><sub>The local panel after the demo sentence. Nothing was sent or written: 15 actions wait for approval. (Stub models, no keys.)</sub>
 </p>
 
-| 🧑‍💼 **12 + 1** agents | 🧠 **13** models | 🆓 **6** free providers | ✅ **308** tests |
+| 🧑‍💼 **12 + 1** | 🧠 **13** | 🆓 **6** | ✅ **308** |
 |:---:|:---:|:---:|:---:|
-| 12 specialists and a secretary | every agent has a fallback chain | Groq, Gemini, OpenRouter, Cohere, Cloudflare, Ollama | `make test`, no network |
+| agents | models | free providers | tests |
 
 ```bash
 git clone https://github.com/Biontra/agent-office && cd agent-office && cp .env.example .env && make up
@@ -39,7 +39,7 @@ Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+.
 ## How it works
 
 ```mermaid
-flowchart LR
+flowchart TD
   you([You: one sentence]) --> sec[Secretary<br>routes and merges]
   sec --> a1[week-tracker]
   sec --> a2[planner]

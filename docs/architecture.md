@@ -30,6 +30,10 @@ a folder of agents (`agents/`) and a SQLite store (`memory/office.db`). Prompts 
 - Every call writes one trace row: agent, model, tokens in/out, seconds, cost, status. The prompt and the
   answer are not stored.
 
+The panel lists every agent with its model and triggers:
+
+<img src="media/panel-agents.png" width="700" alt="Agents table in the panel: model and trigger per agent">
+
 ## Triggers
 
 `office/scheduler.py` reads each agent's `triggers`:
