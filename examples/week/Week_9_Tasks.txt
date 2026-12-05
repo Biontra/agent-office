@@ -1,0 +1,11 @@
+DEMO FELLOWSHIP · WEEK 9 · SAMPLE TASK SHEET (fake data for the public repo)
+
+ARA TESLİM PZT 14.12 · ÇAR 16.12            TESLİM CUMA 18.12 · 18.00
+SUNUM PAZAR 20.12 · 19.00
+
+Task 01 · Build a small CLI that reads a CSV of expenses and prints a monthly summary. (3 sa)
+Task 02 · Write tests for the parser; at least 10 cases including a broken row. (2 sa)
+Task 03 · README with a 5-minute quickstart and one screenshot. (1 sa)
+Task 04 · Form: answer every question in at least 5 sentences. (1 sa)
+
+Commit kuralı: en az 6 commit, 3 farklı gün; gece 00-06 arası commit yok.
