@@ -22,7 +22,7 @@
   <br><sub>One sentence, five agents, 15 actions held for approval, one rejected. Recorded with stub models and no keys: the routing, guard, approval queue and trace are the real code.</sub>
 </p>
 
-| 🧑‍💼 [**12 + 1**](agents/) | 🧠 [**13**](#agents) | 🆓 [**6**](#cost) | ✅ [**308**](tests/) |
+| 🧑‍💼 [**12+1**](agents/) | 🧠 [**13**](#agents) | 🆓 [**6**](#cost) | ✅ [**308**](tests/) |
 |:---:|:---:|:---:|:---:|
 | agents | models | free providers | tests |
 
