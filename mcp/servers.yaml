@@ -1,0 +1,8 @@
+# MCP servers the office can call. ${VAR} and ${VAR:-default} are expanded from the environment.
+filesystem: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${COURSE_DIR:-examples/courses}"]
+fetch: ["uvx", "mcp-server-fetch"]
+calendar: ["uv", "run", "python", "-m", "office.calendar_server"]
+github:
+  command: ["github-mcp-server", "stdio"]
+  env_keys: [GITHUB_PERSONAL_ACCESS_TOKEN]
+  optional: true
