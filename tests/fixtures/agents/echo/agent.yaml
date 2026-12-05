@@ -1,0 +1,6 @@
+role: Test ajanı; aldığı notu geri söyler.
+model: ollama/echo
+fallback: []
+tools: []
+needs_approval: []
+sensitive: false
