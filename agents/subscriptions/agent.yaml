@@ -1,0 +1,11 @@
+role: AI ve diğer abonelikleri ekstre ve faturalardan çıkarır, yaklaşan yenilemeleri ve kullanım sayılarını özetler. Ödeme ya da iptal yapmaz; yalnız metinde öneri verir.
+model: ollama/tutar-qwen-q4km
+fallback:
+  - ollama/qwen3:4b
+tools: [statement.read, mail.read]
+needs_approval: []
+skills: []
+sensitive: true
+enabled: true
+triggers:
+  - "cron: 0 9 * * *"

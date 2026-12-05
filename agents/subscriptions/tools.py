@@ -1,0 +1,177 @@
+"""subscriptions: renewals found in code from statements and invoice mails; it proposes no actions."""
+
+import calendar
+import csv
+import os
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from email import message_from_bytes, policy
+from email.utils import parseaddr, parsedate_to_datetime
+from pathlib import Path
+
+from office.usage import cli_usage, provider_calls_today
+
+REPO_ROOT = Path(__file__).resolve().parent.parent.parent
+KNOWN_VENDORS = {
+    r"anthropic|claude": "Claude",
+    r"openai|chatgpt": "ChatGPT",
+    r"google one|gemini": "Gemini",
+    r"higgsfield": "Higgsfield",
+    r"cursor": "Cursor",
+    r"github": "GitHub",
+}
+STATEMENT_LINE = re.compile(r"^\s*(\d{2}\.\d{2}\.\d{4})\s+(.+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2}|-?\d+,\d{2})\s*$")
+INVOICE_SUBJECT = re.compile(r"receipt|fatura|invoice", re.IGNORECASE)
+AMOUNT = re.compile(r"(?:amount|tutar)\s*:\s*([\d.,]+)\s*([A-Za-z]{3})?", re.IGNORECASE)
+USAGE_DAYS = 30
+
+
+@dataclass
+class Txn:
+    date: date
+    desc: str
+    amount: float
+    currency: str
+
+
+@dataclass
+class Sub:
+    vendor: str
+    amount: float
+    currency: str
+    last_date: date
+    next_renewal: date
+
+
+def _amount(text: str) -> float:
+    text = text.strip().replace(" ", "")
+    if "," in text:
+        text = text.replace(".", "").replace(",", ".")
+    return float(text)
+
+
+def parse_lines(text: str, currency: str = "TRY") -> list[Txn]:
+    out = []
+    for line in text.splitlines():
+        m = STATEMENT_LINE.match(line)
+        if m:
+            out.append(Txn(datetime.strptime(m.group(1), "%d.%m.%Y").date(), m.group(2), _amount(m.group(3)), currency))
+    return out
+
+
+def parse_statement(path: Path) -> list[Txn]:
+    path = Path(path)
+    if path.suffix.lower() == ".pdf":
+        from pypdf import PdfReader
+
+        return parse_lines("\n".join(p.extract_text() or "" for p in PdfReader(str(path)).pages))
+    out = []
+    with path.open(newline="", encoding="utf-8") as fh:
+        for row in csv.DictReader(fh):
+            try:
+                out.append(Txn(datetime.strptime(row["tarih"].strip(), "%d.%m.%Y").date(), row["aciklama"].strip(),
+                               _amount(row["tutar"]), (row.get("para") or "TRY").strip() or "TRY"))
+            except (KeyError, ValueError, AttributeError):
+                continue
+    return out
+
+
+def _vendor(desc: str) -> str | None:
+    low = desc.lower()
+    return next((name for rx, name in KNOWN_VENDORS.items() if re.search(rx, low)), None)
+
+
+def _normalize(desc: str) -> str:
+    return " ".join(re.sub(r"[\d\W_]+", " ", desc).split()).upper()
+
+
+def _add_month(d: date) -> date:
+    year, month = (d.year + 1, 1) if d.month == 12 else (d.year, d.month + 1)
+    return date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
+
+
+def find_subscriptions(txns: list[Txn]) -> list[Sub]:
+    groups: dict[str, list[Txn]] = {}
+    known: set[str] = set()
+    for t in txns:
+        if t.amount >= 0:
+            continue
+        vendor = _vendor(t.desc)
+        if vendor:
+            known.add(vendor)
+        key = vendor or _normalize(t.desc)
+        if key:
+            groups.setdefault(key, []).append(t)
+    subs = []
+    for key, items in groups.items():
+        items.sort(key=lambda t: t.date)
+        if key not in known:
+            months = {(t.date.year, t.date.month) for t in items}
+            amounts = [abs(t.amount) for t in items]
+            if len(months) < 2 or (max(amounts) - min(amounts)) / max(amounts) > 0.10:
+                continue
+        last = items[-1]
+        subs.append(Sub(key, abs(last.amount), last.currency, last.date, _add_month(last.date)))
+    return sorted(subs, key=lambda s: s.next_renewal)
+
+
+def due_soon(subs: list[Sub], today: date, days: int = 3) -> list[Sub]:
+    return [s for s in subs if 0 <= (s.next_renewal - today).days <= days]
+
+
+def has_news(sources: dict) -> bool:
+    return bool(str(sources.get("yaklasan") or "").strip())
+
+
+def invoice_lines(folder: Path) -> list[str]:
+    out = []
+    for path in sorted(Path(folder).glob("*.eml")):
+        msg = message_from_bytes(path.read_bytes(), policy=policy.default)
+        if not INVOICE_SUBJECT.search(str(msg["Subject"] or "")):
+            continue
+        sender = parseaddr(str(msg["From"] or ""))
+        name = sender[0] or sender[1] or "?"
+        part = msg.get_body(preferencelist=("plain",))
+        try:
+            body = part.get_content() if part is not None else ""
+        except (LookupError, ValueError):
+            body = ""
+        m = AMOUNT.search(body)
+        amount = f"{m.group(1)} {m.group(2) or ''}".strip() if m else "?"
+        try:
+            when = f"{parsedate_to_datetime(str(msg['Date'])):%Y-%m-%d}"
+        except (TypeError, ValueError):
+            when = "?"
+        out.append(f"{name} · {amount} · {when}")
+    return out
+
+
+def _table(subs: list[Sub]) -> str:
+    return "\n".join(f"{s.vendor} | {s.amount:.2f} {s.currency} | son {s.last_date:%d.%m.%Y} | sonraki {s.next_renewal:%d.%m.%Y}"
+                     for s in subs)
+
+
+def gather(task: str, context: dict) -> dict[str, str]:
+    env = context.get("env") if context.get("env") is not None else os.environ
+    today = context.get("today") or date.today()
+    folder = Path(env.get("STATEMENT_DIR") or REPO_ROOT / "examples" / "statement")
+    txns = []
+    for path in sorted(folder.glob("*")) if folder.is_dir() else []:
+        if path.suffix.lower() in (".csv", ".pdf"):
+            txns += parse_statement(path)
+    subs = find_subscriptions(txns)
+    usage = cli_usage(date.fromordinal(today.toordinal() - USAGE_DAYS), context.get("usage_roots"))
+    usage_lines = [f"{name}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for name, vals in usage.items()]
+    store = context.get("store")
+    if store is not None:
+        calls = provider_calls_today(store, today)
+        usage_lines.append("bugünkü çağrılar: " + (", ".join(f"{k} {v}" for k, v in sorted(calls.items())) or "yok"))
+    inbox = Path(env.get("INBOX_DIR") or REPO_ROOT / "examples" / "inbox")
+    invoices = invoice_lines(inbox) if inbox.is_dir() else []
+    return {
+        "abonelikler": _table(subs) or "abonelik bulunamadı",
+        "yaklasan": _table(due_soon(subs, today)),
+        "kullanim": "\n".join(usage_lines),
+        "faturalar": "\n".join(invoices) or "fatura yok",
+    }
