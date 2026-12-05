@@ -13,86 +13,80 @@
 </p>
 
 <p align="center">
-  <img src="docs/media/panel.png" width="760" alt="The local panel: one task sentence, and the calendar writes and mail draft it produced waiting for approval">
-  <br><sub>The local panel after the demo sentence. Nothing was sent or written: 15 actions wait for approval. (Stub models, no keys.)</sub>
+  <a href="#quickstart">Quickstart</a> · <a href="docs/architecture.md">Architecture</a> ·
+  <a href="#agents">Agents</a> · <a href="#cost">Cost</a> · <a href="docs/architecture.md#adding-an-agent">Add an agent</a>
 </p>
 
-| 🧑‍💼 **12 + 1** | 🧠 **13** | 🆓 **6** | ✅ **308** |
+<p align="center">
+  <img src="docs/media/demo.gif" width="760" alt="Typing one sentence into the panel; the secretary routes it to five agents, the quality gate flags a hidden instruction in a mail, calendar writes and a mail draft wait for approval, the mail is rejected, the trace lists every model call">
+  <br><sub>One sentence, five agents, 15 actions held for approval, one rejected. Recorded with stub models and no keys: the routing, guard, approval queue and trace are the real code.</sub>
+</p>
+
+| 🧑‍💼 [**12 + 1**](agents/) | 🧠 [**13**](#agents) | 🆓 [**6**](#cost) | ✅ [**308**](tests/) |
 |:---:|:---:|:---:|:---:|
 | agents | models | free providers | tests |
 
+## Quickstart
+
+Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+. **No paid key is needed.**
+
 ```bash
-git clone https://github.com/Biontra/agent-office && cd agent-office && cp .env.example .env && make up
+git clone https://github.com/Biontra/agent-office && cd agent-office
+cp .env.example .env   # add any free keys you have; missing providers are skipped
+make up                # open http://localhost:8765
 ```
 
-## Quickstart (under 5 minutes)
+With no keys at all, a local [Ollama](https://ollama.com) is enough. `make test` runs every test offline.
 
-Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+## Highlights
 
-1. `git clone https://github.com/Biontra/agent-office && cd agent-office`
-2. `cp .env.example .env`
-3. Put in any free keys you have (`GROQ_API_KEY`, `GEMINI_API_KEY`, ...). Providers without a key are skipped. With no keys at all, a local [Ollama](https://ollama.com) is enough.
-4. `make up` and open http://localhost:8765
-
-**No paid key is needed.** Paid keys in `.env.example` are optional and never required.
+- **The model never decides on irreversible actions.** Code does: send, delete, pay, calendar write, cancel and video cut always go to the [approval queue](docs/architecture.md#one-sentence-step-by-step).
+- **Hidden instructions are caught.** Mails and PDFs are read as untrusted data; `quality-gate` reports instructions hidden in them.
+- **Free by default, local when it matters.** Each agent has a fallback chain; past the monthly cap everything drops to local models; mail and bank statements never leave the machine.
+- **Every call is traceable.** Agent, model, tokens, seconds and cost per call, without storing the content.
+- **Reachable over MCP.** The office uses MCP servers and is one itself ([mcp/README.md](mcp/README.md)).
 
 ## How it works
 
 ```mermaid
 flowchart TD
   you([You: one sentence]) --> sec[Secretary<br>routes and merges]
-  sec --> a1[week-tracker]
-  sec --> a2[planner]
-  sec --> a3[inbox]
-  sec --> a4[... 9 more]
+  sec --> a1[week-tracker] & a2[planner] & a3[inbox] & a4[... 9 more]
   a1 & a2 & a3 & a4 --> guard{{Guard}}
   guard -- read-only --> qg[quality-gate] --> you
   guard -- send / delete / pay / calendar / cut --> q[(Approval queue)] --> you
 ```
-
-Every model call is written to a trace (agent, model, tokens, seconds, cost; never the content).
-Sensitive agents (`inbox`, `subscriptions`) only run on local models. Prompts and the panel are in Turkish. More in [docs/architecture.md](docs/architecture.md).
 
 ## Agents
 
 | Agent | Does | Model | Free fallback |
 |---|---|---|---|
 | secretary | splits the sentence, merges answers | groq/gpt-oss-120b | gemini-flash-lite → ollama/qwen3:4b |
-| week-tracker | reads the weekly task PDF, deadlines, commit rules | gemini-flash-lite | groq/gpt-oss-120b → ollama |
+| week-tracker | weekly task PDF: deadlines, commit rules | gemini-flash-lite | groq/gpt-oss-120b → ollama |
 | project-watch | uncommitted work and open PRs across repos | groq/qwen3-32b | gemini-flash-lite → ollama |
-| planner | study blocks around classes; calendar write needs approval | openrouter/deepseek-chat-v3.1:free | groq → ollama |
-| inbox | prioritises mail, drafts replies (never sends) | ollama/llama3.2:3b (local only) | ollama/qwen3:4b |
-| subscriptions | renewals from statements, no payments | ollama/tutar-qwen-q4km (local only) | ollama/qwen3:4b |
-| course-librarian | answers from course notes with file + page | cohere/command-r-08-2024 | gemini-flash-lite → ollama |
+| planner | study blocks around classes and exams | openrouter/deepseek-chat-v3.1:free | groq → ollama |
+| inbox | prioritises mail, drafts replies, never sends | ollama/llama3.2:3b (local only) | ollama/qwen3:4b |
+| subscriptions | renewals from statements, never pays | ollama/tutar-qwen-q4km (local only) | ollama/qwen3:4b |
+| course-librarian | answers from course notes with file and page | cohere/command-r-08-2024 | gemini-flash-lite → ollama |
 | physics-partner | questions your physics idea, never answers it | gemini-3.5-flash | groq → ollama |
 | recording-notes | lecture transcript (local Whisper) to notes | cloudflare/llama-3.3-70b | gemini-flash-lite → ollama |
-| video-editor | finds silences and filler words; cut needs approval | groq/llama-3.3-70b | gemini-flash-lite → ollama |
+| video-editor | finds silences and filler words to cut | groq/llama-3.3-70b | gemini-flash-lite → ollama |
 | threejs-explainer | turns a topic into a vertical Three.js scene | openrouter/qwen3-coder:free | gemini-flash-lite → ollama |
 | quota-watch | free-tier quotas and budget, warns at 80% | ollama/qwen3:4b | none |
-| quality-gate | checks every output: made-up numbers, hidden instructions | openrouter/mistral-small-3.2:free | gemini-flash-lite → ollama/llama3.2 |
+| quality-gate | checks every output before it reaches you | openrouter/mistral-small-3.2:free | gemini-flash-lite → ollama |
 
-One card per agent: [docs/agents/](docs/agents/).
+One card per agent in [docs/agents/](docs/agents/). Prompts and the panel are in Turkish.
 
 ## Cost
 
-| Provider | Free limit set in `office.yaml` | Cost |
+| Provider | Free limit the office keeps to | Cost |
 |---|---|---|
-| Groq | 1,000 requests / day | $0 |
-| Gemini | 250 requests / day | $0 |
-| OpenRouter (`:free` models) | 50 requests / day | $0 |
-| Cloudflare Workers AI | 300 requests / day | $0 |
-| Cohere | 1,000 requests / month | $0 |
-| Ollama (local) | no limit | $0 |
+| Groq · Gemini · OpenRouter `:free` | 1,000 · 250 · 50 requests / day | $0 |
+| Cloudflare Workers AI · Cohere | 300 / day · 1,000 / month | $0 |
+| Ollama (local) | none | $0 |
 
-Hard cap: `budget_usd_month: 5`. When it is reached every call drops to the local model.
-The limits above are the office's own guard values, not checked against provider pages.
-
-## Add an agent
-
-Make a folder: `agents/<name>/agent.yaml` (`role`, `model`, `fallback`, `triggers`, `needs_approval`) and `agents/<name>/prompt.md`. No code change is needed. See [docs/architecture.md](docs/architecture.md#adding-an-agent).
+Hard cap `budget_usd_month: 5` in [office.yaml](office.yaml). The limits are the office's own guard values, not checked against provider pages.
 
 ## Status
 
-Tested end to end with stub models (`tests/test_demo_chain.py`). A full run with real models is not verified yet.
-
-MIT License
+Tested end to end with stub models ([tests/test_demo_chain.py](tests/test_demo_chain.py)). A full run with real models is not verified yet. MIT License.
