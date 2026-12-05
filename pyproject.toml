@@ -1,0 +1,31 @@
+[project]
+name = "agent-office"
+version = "0.1.0"
+description = "A local agent office: one secretary routes a sentence to specialist agents on free models."
+readme = "README.md"
+authors = [{ name = "Biontra" }]
+license = "MIT"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "litellm>=1.112.2",
+    "pypdf>=7.2.0",
+    "python-dotenv>=1.2.4",
+    "pyyaml>=6.0.4",
+    "uvicorn>=0.55.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"
+markers = ["live: calls real model providers (skipped unless -m live)"]

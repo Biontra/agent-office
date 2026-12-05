@@ -1,0 +1,8 @@
+.env
+office.local.yaml
+memory/*.db
+outbox/
+.venv/
+__pycache__/
+.superpowers/
+.pytest_cache/

@@ -1,0 +1,8 @@
+budget_usd_month: 5
+agents_dir: agents
+db_path: memory/office.db
+secretary:
+  model: groq/openai/gpt-oss-120b
+  fallback:
+    - gemini/gemini-flash-lite-latest
+    - ollama/qwen3:4b
