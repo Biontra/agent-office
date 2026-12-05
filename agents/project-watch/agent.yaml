@@ -5,6 +5,7 @@ fallback:
   - ollama/qwen3:4b
 tools: [git.status, gh.prs]
 needs_approval: []
+skills: [haftalik-rapor]
 sensitive: false
 enabled: true
 triggers:

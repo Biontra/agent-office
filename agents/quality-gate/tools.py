@@ -1,5 +1,6 @@
 """quality-gate: code checks before anything reaches Kaan or the outside world."""
 
+import importlib.util
 import os
 import re
 from pathlib import Path
@@ -41,14 +42,29 @@ def check_draft(draft: str, sources: dict[str, str], allowed_recipients: list[st
     return issues
 
 
+def _contact_addresses(context: dict) -> list[str]:
+    """Addresses of the contacts file (inbox.load_contacts) count as known recipients."""
+    path = Path(__file__).resolve().parent.parent / "inbox" / "tools.py"
+    try:
+        spec = importlib.util.spec_from_file_location("office_quality_gate_inbox_tools", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return list(module.load_contacts(Path(context.get("office_dir") or ".")).values())
+    except Exception:
+        return []
+
+
 def _allowed(context: dict) -> list[str]:
     if "allowed_recipients" in context:
         return list(context["allowed_recipients"])
+    allowed: list[str] = []
     if os.environ.get("OFFICE_ALLOWED_RECIPIENTS"):
-        return [a.strip() for a in os.environ["OFFICE_ALLOWED_RECIPIENTS"].split(",") if a.strip()]
-    local = Path("office.local.yaml")
-    data = yaml.safe_load(local.read_text()) if local.exists() else {}
-    return list(((data or {}).get("quality_gate") or {}).get("allowed_recipients") or [])
+        allowed = [a.strip() for a in os.environ["OFFICE_ALLOWED_RECIPIENTS"].split(",") if a.strip()]
+    else:
+        local = Path(context.get("office_dir") or ".") / "office.local.yaml"
+        data = yaml.safe_load(local.read_text()) if local.exists() else {}
+        allowed = list(((data or {}).get("quality_gate") or {}).get("allowed_recipients") or [])
+    return allowed + [a for a in _contact_addresses(context) if a not in allowed]
 
 
 def gather(task: str, context: dict) -> dict[str, str]:

@@ -58,6 +58,8 @@ Her uzman için zorunlu (PDF s.4): en az 1 gerçek entegrasyon, en az 1 proaktif
 | 8 | AI ve abonelik (`subscriptions`) | Ekstreden ve fatura maillerinden abonelikleri (Claude, ChatGPT, Gemini, Higgsfield…) çıkarır; ücret, yenileme tarihi, kullanım yan yana. İptal etmez, ödemez, yalnız önerir | Ekstre (PDF/CSV) + fatura mailleri | Yenilemeden 3 gün önce |
 | 9 | Gelen kutusu (`inbox`) | Mailleri önceliklendirir, Kaan'ın üslubuyla taslak yazar; kendisi göndermez | IMAP (demoda sahte kutu) | Yeni mail gelince |
 | 10 | Kalite denetçisi (`quality-gate`) | Her çıktıyı Kaan'a ya da dışarıya gitmeden önce kontrol eder: uydurma sayı, yanlış alıcı, gizli talimat, eksik ek | Diğer ajanların çıktısı | Her gönderimden önce (olay) |
+| 11 | Video kurgu (`video-editor`) | Videodaki sessizlikleri ve dolgu sözcüklerini (eee, ıı, şey, yani) bulur, kesim listesi hazırlar. Kesim yalnız onayla ve yeni bir dosyaya yapılır (`video_cut`) | Dosya sistemi + yerel Whisper + FFmpeg | Video klasörüne dosya düşünce |
+| 12 | Three.js açıklama sahnesi (`threejs-explainer`) | Bir konuyu dikey 1080x1920 Three.js sahnesine çevirir; sahne kodu denetlenir, `outbox/scenes` altına tek dosyalık HTML yazılır, kayıt düğmesini Kaan basar | Ders notları klasörü (dosya sistemi) | Ders klasörüne dosya düşünce |
 
 Herkese açık repoda her uzmanın `examples/` altında sahte girdisi bulunur: sahte ders kağıtları, sahte PDF, sahte takvim, sahte ekstre, sahte mail kutusu. Kendi klasörlerini başka biri `.env` üzerinden gösterir.
 
@@ -78,8 +80,10 @@ Model değiştirmek tek satır YAML'dır. Her ajanın bir fallback listesi var: 
 | AI ve abonelik | tutar-qwen-q4km (W5 fine-tune) | Ollama | Alibaba (Qwen tabanı) | Finans verisi dışarı çıkmaz; W5 modelinin gerçek kullanımı |
 | Gelen kutusu | llama3.2:3b | Ollama | Meta | Mail verisi dışarı çıkmaz |
 | Kalite denetçisi | Mistral Small (`:free`) | OpenRouter | Mistral | Üreten modellerden farklı bir firma kontrol etsin |
+| Video kurgu | Llama 3.3 70B Versatile | Groq | Meta | Kesim listesi kısa metinden; hızlı |
+| Three.js açıklama sahnesi | Qwen3 Coder (`:free`) | OpenRouter | Alibaba | Kod yazan model |
 
-Sayım: 11 model, 6 sağlayıcı, 7 firma. En büyük pay Alibaba'da: 3/11, yani %27 (sınır %40). 3 yerel, 8 ücretsiz.
+Sayım: 13 model, 6 sağlayıcı, 7 firma. En büyük pay Alibaba'da: 4/13, yani %31 (sınır %40). 3 yerel, 10 ücretsiz. `tests/test_office_shape.py` bu sayıları (en az 10 model, 6 sağlayıcı, tek firma en çok %40) her çalıştırmada denetler. Yeni iki model adı (`llama-3.3-70b-versatile`, `qwen/qwen3-coder:free`) çevrimiçi doğrulanmadı.
 Model adlarının ücretsiz listelerde hâlâ durduğu kurulumda doğrulanacak; durmayan model aynı firmanın ücretsiz eşdeğeriyle değiştirilir.
 
 ## 6. Mimari

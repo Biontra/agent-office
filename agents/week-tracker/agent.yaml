@@ -5,6 +5,7 @@ fallback:
   - ollama/qwen3:4b
 tools: [fs.read_task_files, git.commit_rules]
 needs_approval: []
+skills: [haftalik-rapor]
 sensitive: false
 enabled: true
 triggers:
