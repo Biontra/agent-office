@@ -1,0 +1,12 @@
+role: Takvimi ve sınavları okur; derslerle çakışmayan, Kaan'ın kaçınma tercihlerine uyan çalışma blokları önerir. Takvime yazmak yalnız onayla olur.
+model: openrouter/deepseek/deepseek-chat-v3.1:free
+fallback:
+  - groq/openai/gpt-oss-120b
+  - ollama/qwen3:4b
+tools: [calendar.list_events, calendar.free_slots]
+needs_approval: [calendar_write]
+skills: []
+sensitive: false
+enabled: true
+triggers:
+  - "cron: 0 21 * * *"

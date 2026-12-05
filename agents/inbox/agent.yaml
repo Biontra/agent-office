@@ -1,0 +1,12 @@
+role: Gelen kutusunu okur, mailleri kodla önceliklendirir ve Kaan'ın üslubuyla yanıt taslağı hazırlar. Mail göndermez; taslak yalnız onayla outbox'a düşer.
+model: ollama/llama3.2:3b
+fallback:
+  - ollama/qwen3:4b
+tools: [mail.read]
+needs_approval: [send]
+skills: [mail-uslubu]
+sensitive: true
+enabled: true
+triggers:
+  - "event: new_file:${INBOX_DIR:-examples/inbox}"
+  - "cron: */15 * * * *"
