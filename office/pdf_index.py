@@ -44,8 +44,8 @@ class PdfIndex:
         self.errors = []
         folder = Path(folder)
         files = (list_files or _default_list)(folder)
-        added = 0
-        with HEAVY_LOCK, self._conn() as db:
+        todo: list[tuple[Path, float]] = []
+        with self._conn() as db:  # cheap look first: the heavy lock is only for real indexing work
             for path in files:
                 path = Path(path)
                 if not path.is_absolute():
@@ -55,8 +55,17 @@ class PdfIndex:
                 try:
                     mtime = path.stat().st_mtime
                     row = db.execute("SELECT mtime FROM files WHERE name=?", (path.name,)).fetchone()
-                    if row and row[0] == mtime:
-                        continue
+                except Exception as exc:
+                    self.errors.append(f"okunamadı: {path.name}: {exc}")
+                    continue
+                if not (row and row[0] == mtime):
+                    todo.append((path, mtime))
+        if not todo:
+            return 0
+        added = 0
+        with HEAVY_LOCK, self._conn() as db:
+            for path, mtime in todo:
+                try:
                     pages = _pages(path)
                 except Exception as exc:
                     self.errors.append(f"okunamadı: {path.name}: {exc}")

@@ -287,7 +287,7 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
         try:
             if not due("secretary", trigger):
                 continue
-            reply = secretary(BRIEFING, office_dir=office_dir)
+            reply = secretary(BRIEFING, office_dir=office_dir, handoff=False)
             hidden = any(getattr(specs.get(o.agent), "sensitive", False) for o in reply.outputs)
             _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden)
             runs.append(Run("secretary", trigger.raw, reply.task_id, True))

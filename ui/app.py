@@ -1,5 +1,6 @@
 """Local panel: give the secretary a task, decide approvals, read the per-call trace."""
 
+import json
 import os
 import uuid
 from contextlib import asynccontextmanager
@@ -25,6 +26,26 @@ def _output_json(out) -> dict:
     data = asdict(out)
     data.pop("sources", None)  # raw sources stay inside the office
     return data
+
+
+def _clip(text, n: int = 120) -> str:
+    text = " ".join(str(text or "").split())
+    return text if len(text) <= n else text[:n] + "…"
+
+
+def approval_summary(row: dict) -> str:
+    """One line for the panel: what happens and to whom, read from the payload (never from the model's prose)."""
+    action, p = row.get("action"), row.get("payload") or {}
+    if "istek" in p:  # keyword marker made from Kaan's own sentence
+        return _clip(p["istek"])
+    if action == "send":
+        return f"Kime: {_clip(p.get('to'), 80)} | Konu: {_clip(p.get('subject'), 80)} | {_clip(p.get('body'))}"
+    if action == "calendar_write":
+        return f"{_clip(p.get('summary'), 80)} | {p.get('start', '?')} - {p.get('end', '?')}"
+    if action == "video_cut":
+        cuts = p.get("cuts")
+        return f"{_clip(p.get('input'), 100)} | {len(cuts) if isinstance(cuts, list) else '?'} kesim"
+    return _clip(json.dumps(p, ensure_ascii=False))
 
 
 def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = True) -> FastAPI:
@@ -65,7 +86,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
 
     @app.get("/approvals")
     def approvals(status: str = "pending"):
-        return store.approvals(status)
+        return [{**a, "summary": approval_summary(a)} for a in store.approvals(status)]
 
     @app.post("/approvals/{approval_id}")
     def decide(approval_id: int, body: dict = Body(...)):

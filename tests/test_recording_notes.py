@@ -141,3 +141,16 @@ def test_transcribe_word_timestamps_separate_cache(mod, tmp_path):
     assert mod.transcribe(f, cache_dir=cache, run=run, output_format="json", word_timestamps=True) == "{}"
     assert words.calls[0][words.calls[0].index("--word_timestamps") + 1] == "True"
     assert len(list(cache.glob("*.words.json"))) == 1
+
+
+def test_recording_is_hashed_in_chunks_not_read_whole(mod, tmp_path, monkeypatch):
+    f = tmp_path / "big.mp4"
+    f.write_bytes(b"x" * 5000)
+
+    def boom(self):
+        raise AssertionError("whole recording read into memory")
+
+    monkeypatch.setattr(type(f), "read_bytes", boom)
+    cache = tmp_path / "cache"
+    assert mod.transcribe(f, cache_dir=cache, run=fake_whisper("metin")) == "metin"
+    assert (cache / f"{__import__('hashlib').sha1(b'x' * 5000).hexdigest()}.txt").exists()

@@ -152,9 +152,21 @@ def gather(task: str, context: dict) -> dict[str, str]:
     ranked = sorted(mails, key=lambda m: (priority(m, important), m.date), reverse=True)
     lines = [f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}" for m in ranked[:TOP_N]]
     out = {"oncelik": "\n".join(lines) or "mail yok"}
+    store = context.get("store")
+    if store is not None:
+        new_ids = [m.id for m in mails if store.mark_seen(f"mail:{m.id}:{m.date:%Y%m%d%H%M%S}")]
+        if context.get("trigger") and not new_ids:
+            # scheduled tick, nothing new: no local model run, no notification, no new approvals
+            return {"_skip_model": "1", "dizin": "", "yeni_mail": ""}
+        out["yeni_mail"] = ", ".join(new_ids)
     for mail in mails:
         out[f"mail:{mail.id}"] = _render(mail)
     return out
+
+
+def has_news(sources: dict) -> bool:
+    """Only a mail we have not seen before counts as news (the cron fires every 15 minutes)."""
+    return bool((sources.get("yeni_mail") or "").strip())
 
 
 def _sender_of(sources: dict, mail_id: str) -> str | None:

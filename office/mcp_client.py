@@ -17,6 +17,7 @@ class ServerSpec:
     optional: bool = False
     enabled: bool = True
     reason: str = ""
+    install: str = ""  # one-time install command; shown when the package is missing
 
 
 class McpUnavailable(Exception):
@@ -69,6 +70,7 @@ def load_servers(path: Path = REPO_ROOT / "mcp" / "servers.yaml", env=os.environ
             optional=bool(raw.get("optional", False)),
             enabled=enabled,
             reason=reason,
+            install=str(raw.get("install", "")),
         )
     return servers
 
@@ -120,4 +122,7 @@ def call_tool(
     except BaseException as exc:  # includes ExceptionGroup from anyio task groups
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
+        if spec.install:  # external package: most likely not installed (we never download on our own)
+            raise McpUnavailable(
+                server, f"kurulu değil ya da açılamadı; Kaan onaylarsa tek seferlik kur: {spec.install}") from exc
         raise McpUnavailable(server, f"{type(exc).__name__}: {exc}") from exc

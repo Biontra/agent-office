@@ -64,3 +64,12 @@ def test_sensitive_agents_local_only():
         assert all(is_local(m) for m in agents[name].chain), name
         raw = yaml.safe_load((ROOT / "agents" / name / "agent.yaml").read_text())
         assert all(m.startswith("ollama/") for m in [raw["model"], *raw.get("fallback", [])])
+
+
+def test_memory_personal_data_is_gitignored():
+    import subprocess
+    for name in ("calendar.ics", "heavy.lock", "office.db", "office.db-wal", "courses.db-shm",
+                 "transcripts/a.txt", "notes/x/y.md"):
+        res = subprocess.run(["git", "check-ignore", "-q", f"memory/{name}"], cwd=ROOT)
+        assert res.returncode == 0, f"memory/{name} is not ignored"
+    assert subprocess.run(["git", "check-ignore", "-q", "memory/.gitkeep"], cwd=ROOT).returncode == 1

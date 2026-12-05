@@ -2,10 +2,12 @@
 
 import os
 import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 import litellm
 
+from office.heavy import HEAVY_LOCK
 from office.store import Store
 from office.usage import provider_calls_month, provider_calls_today
 
@@ -136,7 +138,8 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
         attempted = True
         start = time.monotonic()
         try:
-            resp = call(model=model, messages=messages, timeout=CALL_TIMEOUT_S, **_call_kwargs(model, env))
+            with HEAVY_LOCK if is_local(model) else nullcontext():  # local model and Whisper never overlap
+                resp = call(model=model, messages=messages, timeout=CALL_TIMEOUT_S, **_call_kwargs(model, env))
             text, tin, tout = _parse(resp)
         except Exception:
             store.log_trace(task_id, agent, model, 0, 0, time.monotonic() - start, 0.0, "error")

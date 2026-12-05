@@ -79,5 +79,5 @@ Add a card in `docs/agents/<name>.md` and a test in `tests/`. Run `make test`.
 
 ## Tests
 
-`make test` runs 308 tests with stub models and no network. `tests/test_demo_chain.py` runs the demo
+`make test` runs 329 tests with stub models and no network. `tests/test_demo_chain.py` runs the demo
 sentence through five agents and checks that nothing was sent or written.

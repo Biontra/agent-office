@@ -1,5 +1,6 @@
 import functools
 import json
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 
@@ -146,3 +147,27 @@ def test_scheduler_not_started_when_disabled(tmp_path, monkeypatch):
     with TestClient(create_app(office_dir=office, handler=lambda s, **k: None, load_env=False)):
         pass
     assert started == [1]
+
+
+def test_pending_approvals_carry_what_and_to_whom(tmp_path):
+    office = make_office(tmp_path)
+    store = Store(office / "memory" / "office.db")
+    store.add_approval("t", "inbox", "send", {"to": "mentor@nexa.org", "subject": "Teslim", "body": "Merhaba hoca"},
+                       "taslak", "agent")
+    store.add_approval("t", "planner", "calendar_write",
+                       {"summary": "FENS111 çalış", "start": "2026-12-10T10:00:00", "end": "2026-12-10T11:30:00"},
+                       "blok", "agent")
+    store.add_approval("t", "video-editor", "video_cut", {"input": "/v/ders.mp4", "cuts": [[1, 2], [5, 9]]},
+                       "kesim", "agent")
+    store.add_approval("t", "secretary", "send", {"istek": "Remzi'ye mail gönder"}, "işaret", "user")
+    rows = client_for(office, lambda s, **k: None).get("/approvals").json()
+    summaries = [r["summary"] for r in rows]
+    assert "mentor@nexa.org" in summaries[0] and "Teslim" in summaries[0] and "Merhaba hoca" in summaries[0]
+    assert "FENS111 çalış" in summaries[1] and "10:00" in summaries[1] and "11:30" in summaries[1]
+    assert "/v/ders.mp4" in summaries[2] and "2 kesim" in summaries[2]
+    assert "Remzi'ye mail gönder" in summaries[3]
+
+
+def test_index_shows_summary_and_result():
+    html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
+    assert "a.summary" in html and "r.result" in html

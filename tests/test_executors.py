@@ -70,3 +70,9 @@ def test_calendar_broken_file_reports_unwritable(tmp_path):
     cal.write_text("bu bir takvim değil")
     env = {"CALENDAR_ICS": str(cal)}
     assert execute(_approval(6, "calendar_write", GOOD), tmp_path, env) == "uygulanmadı: takvim yazılamadı"
+
+
+def test_send_without_recipient_writes_no_draft(tmp_path):
+    for payload in ({"istek": "Remzi'ye mail gönder"}, {"to": "  ", "subject": "x", "body": "b"}):
+        assert execute(_approval(5, "send", payload), tmp_path) == "uygulanmadı: eksik bilgi"
+    assert not (tmp_path / "outbox").exists() or list((tmp_path / "outbox").iterdir()) == []

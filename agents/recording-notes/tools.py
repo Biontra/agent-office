@@ -17,12 +17,21 @@ MAX_CHARS = 20000
 NO_COURSE = "ders bulunamadı"
 
 
+def file_sha1(path: Path, chunk: int = 1 << 20) -> str:
+    """Stream the file: a 3 GB lecture recording is never held in memory."""
+    digest = hashlib.sha1()
+    with open(path, "rb") as fh:
+        while block := fh.read(chunk):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def transcribe(path: Path, *, cache_dir: Path, run=subprocess.run, model: str = "small",
                whisper_bin: str = "whisper", output_format: str = "txt", word_timestamps: bool = False) -> str:
     path = Path(path)
     cache_dir = Path(cache_dir)
     tag = ".words" if word_timestamps else ""
-    cached = cache_dir / f"{hashlib.sha1(path.read_bytes()).hexdigest()}{tag}.{output_format}"
+    cached = cache_dir / f"{file_sha1(path)}{tag}.{output_format}"
     if cached.exists():
         return cached.read_text()
     with HEAVY_LOCK, tempfile.TemporaryDirectory() as tmp:

@@ -10,3 +10,7 @@ __pycache__/
 # personal lecture data
 memory/transcripts/
 memory/notes/
+
+# everything the office writes under memory/ is personal (calendar, db + wal, locks, caches)
+memory/*
+!memory/.gitkeep

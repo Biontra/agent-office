@@ -9,11 +9,25 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from office.config import load_office
+from office.config import load_agents, load_office
 from office.secretary import handle
 from office.store import Store
 
 REPO_DIR = Path(__file__).resolve().parent.parent
+SENSITIVE_REPLY = "Yeni sonuç hazır, panele bak."
+
+
+def _has_sensitive(reply, office_dir: Path) -> bool:
+    """True when a sensitive agent (mail, statements) contributed: its text must not reach a cloud client."""
+    outputs = getattr(reply, "outputs", None) or []
+    if not outputs:
+        return False
+    try:
+        office = load_office(office_dir / "office.yaml")
+        agents = load_agents(office_dir / office.get("agents_dir", "agents"))
+    except Exception:
+        return True  # cannot tell: keep the text in the panel
+    return any(getattr(agents.get(o.agent), "sensitive", False) for o in outputs)
 
 
 def build_server(office_dir: Path, handler=handle) -> FastMCP:
@@ -26,9 +40,11 @@ def build_server(office_dir: Path, handler=handle) -> FastMCP:
         if not cumle or not cumle.strip():
             return "Boş görev verilemez."
         try:
-            reply = await asyncio.to_thread(handler, cumle, office_dir=office_dir)
+            reply = await asyncio.to_thread(handler, cumle, office_dir=office_dir, handoff=False)
         except Exception:
             return "Sekreter şu an cevap veremedi."
+        if _has_sensitive(reply, office_dir):
+            return SENSITIVE_REPLY
         return reply.text
 
     @server.tool()

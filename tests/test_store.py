@@ -64,3 +64,44 @@ def test_set_approval_status(store):
     aid = store.add_approval("t", "a", "send", {}, "r", "agent")
     store.set_approval_status(aid, "executed")
     assert store.approvals() == [] and store.approvals("executed")[0]["id"] == aid
+
+
+def test_concurrent_decide_has_exactly_one_winner(tmp_path):
+    import threading
+    from office.store import Store
+    store = Store(tmp_path / "office.db")
+    aid = store.add_approval("t", "planner", "calendar_write", {"summary": "x"}, "r", "agent")
+    wins, losses = [], []
+    barrier = threading.Barrier(8)
+
+    def worker():
+        barrier.wait()
+        try:
+            store.decide(aid, True)
+            wins.append(1)
+        except ValueError:
+            losses.append(1)
+
+    threads = [threading.Thread(target=worker) for _ in range(8)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert (len(wins), len(losses)) == (1, 7)
+
+
+def test_decide_is_one_conditional_update(tmp_path):
+    import sqlite3
+    from office.store import Store
+    store = Store(tmp_path / "office.db")
+    aid = store.add_approval("t", "planner", "send", {}, "r", "agent")
+    statements = []
+    real = store._conn
+
+    def spying():
+        conn = real()
+        conn.set_trace_callback(statements.append)
+        return conn
+
+    store._conn = spying
+    store.decide(aid, False)
+    updates = [s for s in statements if s.startswith("UPDATE approvals")]
+    assert len(updates) == 1 and "status='pending'" in updates[0]

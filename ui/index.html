@@ -26,7 +26,7 @@
 <pre id="reply" hidden></pre>
 
 <h2>Onay bekleyenler</h2>
-<table><thead><tr><th>#</th><th>Ne</th><th>Ajan</th><th>Kaynak</th><th>Neden</th><th></th></tr></thead><tbody id="approvals"></tbody></table>
+<table><thead><tr><th>#</th><th>Ne</th><th>Ayrıntı (ne, kime)</th><th>Ajan</th><th>Kaynak</th><th>Neden</th><th></th></tr></thead><tbody id="approvals"></tbody></table>
 
 <h2>Tercihler</h2>
 <table><thead><tr><th>#</th><th>Ajan</th><th>Tercih</th><th></th></tr></thead><tbody id="prefs"></tbody></table>
@@ -50,8 +50,8 @@ async function api(path, body) {
 }
 async function loadApprovals() {
   const rows = await api("/approvals");
-  $("approvals").innerHTML = rows.map((a) => `<tr><td>${a.id}</td><td>${esc(a.action)}</td><td>${esc(a.agent)}</td><td>${esc(a.source)}</td><td>${esc(a.reason)}</td>
-    <td><button data-id="${a.id}" data-ok="1">Onayla</button> <button data-id="${a.id}" data-ok="0">Reddet</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">Yok</td></tr>`;
+  $("approvals").innerHTML = rows.map((a) => `<tr><td>${a.id}</td><td>${esc(a.action)}</td><td>${esc(a.summary)}</td><td>${esc(a.agent)}</td><td>${esc(a.source)}</td><td>${esc(a.reason)}</td>
+    <td><button data-id="${a.id}" data-ok="1">Onayla</button> <button data-id="${a.id}" data-ok="0">Reddet</button></td></tr>`).join("") || `<tr><td colspan="7" class="muted">Yok</td></tr>`;
 }
 async function loadTrace(taskId) {
   const rows = await api("/trace" + (taskId ? `?task_id=${taskId}` : ""));
@@ -82,7 +82,13 @@ $("task").addEventListener("submit", async (e) => {
 });
 document.addEventListener("click", async (e) => {
   const b = e.target;
-  if (b.dataset.id) { await api(`/approvals/${b.dataset.id}`, {approved: b.dataset.ok === "1"}); loadApprovals(); }
+  if (b.dataset.id) {
+    try {
+      const r = await api(`/approvals/${b.dataset.id}`, {approved: b.dataset.ok === "1"});
+      show(r.status === "approved" ? `Onaylandı: ${r.result || ""}` : "Reddedildi.");
+    } catch (err) { show("Hata: " + err.message); }
+    loadApprovals();
+  }
   if (b.dataset.pref) { await fetch(`/preferences/${b.dataset.pref}`, {method: "DELETE"}); loadPrefs(); }
   if (b.dataset.run) {
     b.disabled = true;

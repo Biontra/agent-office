@@ -247,7 +247,9 @@ def _handoff(sentence: str, agents: dict[str, AgentSpec], store: Store, task_id:
     return OfficeReply(task_id, text, [], [])
 
 
-def handle(sentence: str, *, office_dir: Path = Path("."), call=None, env=None) -> OfficeReply:
+def handle(sentence: str, *, office_dir: Path = Path("."), call=None, env=None,
+           handoff: bool = True) -> OfficeReply:
+    """handoff=False for callers that are not Kaan typing (scheduler, MCP): his thinking session stays untouched."""
     env = os.environ if env is None else env
     office_dir = Path(office_dir)
     office = load_office(office_dir / "office.yaml")
@@ -265,7 +267,7 @@ def handle(sentence: str, *, office_dir: Path = Path("."), call=None, env=None) 
                                              "Kaan'ın cümlesinde geri alınamaz eylem var", "user")
         pending.append(markers[action])
 
-    handed = _handoff(sentence, agents, store, task_id, pending, call=call, env=env)
+    handed = _handoff(sentence, agents, store, task_id, pending, call=call, env=env) if handoff else None
     if handed is not None:
         return handed
 

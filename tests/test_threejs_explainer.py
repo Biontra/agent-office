@@ -127,3 +127,34 @@ def test_render_page_escapes_breakout_and_has_csp(mod):
     assert "<\\/SCRIPT" in page and "<\\!--" in page
     assert 'http-equiv="Content-Security-Policy"' in page
     assert "connect-src 'none'" in page and "default-src 'none'" in page
+
+
+COLLIDING_JS = """
+const canvas = null, scene = 1, camera = 2, renderer = 3, start = 4, frame = 5, fit = 6, stage = 7;
+const fixed = 8, recorder = 9, TITLE = 10;
+function buildScene(THREE, s, c, r) { c.position.z = 3; }
+function update(t) {}
+"""
+
+
+def _node_check_module(page: str, tmp_path) -> int:
+    import re
+    import subprocess
+    body = re.search(r'<script type="module">(.*?)</script>', page, re.S).group(1)
+    f = tmp_path / "page.mjs"
+    f.write_text(body)
+    return subprocess.run(["node", "--check", str(f)], capture_output=True, text=True).returncode
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_model_names_cannot_collide_with_shell(mod, tmp_path):
+    page = mod.render_page(COLLIDING_JS, "çakışma", 20)
+    assert _node_check_module(page, tmp_path) == 0  # the rendered page really parses
+    assert mod.check_scene_js(COLLIDING_JS) == []
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node yok")
+def test_check_runs_inside_the_page_wrapper(mod):
+    # the model code is checked inside the same wrapper the page puts it in
+    dup = GOOD_JS + "\nlet cube;\n"
+    assert any("sözdizimi" in f for f in mod.check_scene_js(dup))

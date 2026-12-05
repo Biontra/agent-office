@@ -66,3 +66,21 @@ def test_filesystem_and_fetch_servers_start():
 def test_load_servers_default_path_independent_of_cwd(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     assert "calendar" in load_servers(env={})
+
+
+def test_external_servers_never_auto_download():
+    servers = load_servers(Path("mcp/servers.yaml"), env={})
+    fs, fetch = servers["filesystem"].command, servers["fetch"].command
+    assert fs[0] == "npx" and "--no-install" in fs and "-y" not in fs and "--yes" not in fs
+    assert fetch[0] == "uvx" and "--offline" in fetch
+    for name in ("filesystem", "fetch"):
+        assert servers[name].install  # one-time install command for Kaan, after approval
+
+
+def test_missing_package_becomes_turkish_unavailable():
+    spec = ServerSpec("fetch", [sys.executable, "-c", "import sys; sys.exit(1)"], [], False, True, "",
+                      install="uv tool install mcp-server-fetch")
+    with pytest.raises(McpUnavailable) as ei:
+        call_tool("fetch", "fetch", {}, servers={"fetch": spec}, timeout=15)
+    assert "kurulu değil" in ei.value.reason
+    assert "Kaan" in ei.value.reason and "uv tool install mcp-server-fetch" in ei.value.reason

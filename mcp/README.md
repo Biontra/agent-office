@@ -3,7 +3,13 @@
 `servers.yaml` lists the servers the office calls through `office/mcp_client.py`.
 Python code does not live in this folder (the name would clash with the `mcp` pip package).
 
-- `filesystem`, `fetch`: downloaded by `npx` / `uvx` on first use (ask Kaan first).
+- `filesystem`, `fetch`: external packages. The office never downloads them on its own: `servers.yaml` uses
+  `npx --no-install` and `uvx --offline`, so a missing package shows as "MCP kapalı" (agents fall back to local files).
+  One-time install, only after Kaan approves:
+
+      npm install -g @modelcontextprotocol/server-filesystem
+      uv tool install mcp-server-fetch
+
 - `calendar`: the office's own read-only ICS server, `uv run python -m office.calendar_server`.
 - `github`: optional, needs `GITHUB_PERSONAL_ACCESS_TOKEN`.
 
@@ -41,8 +47,8 @@ Claude Desktop (`claude_desktop_config.json`):
 
 | Server | Kind | Used by |
 | --- | --- | --- |
-| `filesystem` | external (`npx`) | agents that read course material |
-| `fetch` | external (`uvx`) | agents that read web pages |
+| `filesystem` | external (`npx --no-install`) | agents that read course material |
+| `fetch` | external (`uvx --offline`) | agents that read web pages |
 | `calendar` | own, read-only ICS (`office.calendar_server`) | planning agents (week-tracker, secretary) |
 | `github` | optional, needs `GITHUB_PERSONAL_ACCESS_TOKEN` | project-watch |
 | `agent-office` | own, the office itself (`office.mcp_server`) | outside clients: Claude Code / Claude Desktop |

@@ -1,6 +1,12 @@
 # MCP servers the office can call. ${VAR} and ${VAR:-default} are expanded from the environment.
-filesystem: ["npx", "-y", "@modelcontextprotocol/server-filesystem", "${COURSE_DIR:-examples/courses}"]
-fetch: ["uvx", "mcp-server-fetch"]
+# External servers never download on their own (npx --no-install / uvx --offline): a missing
+# package becomes "MCP kapalı" and `install` tells Kaan the one-time command (only after he approves).
+filesystem:
+  command: ["npx", "--no-install", "@modelcontextprotocol/server-filesystem", "${COURSE_DIR:-examples/courses}"]
+  install: "npm install -g @modelcontextprotocol/server-filesystem"
+fetch:
+  command: ["uvx", "--offline", "mcp-server-fetch"]
+  install: "uv tool install mcp-server-fetch"
 calendar: ["uv", "run", "python", "-m", "office.calendar_server"]
 github:
   command: ["github-mcp-server", "stdio"]

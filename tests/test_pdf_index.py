@@ -80,3 +80,17 @@ def test_check_citations_parenthesised_ok():
 def test_check_citations_ignores_s_dot_inside_words():
     hits = [Hit("FENS111_Lecture_3.txt", 3, "x")]
     assert check_citations("ders.9 ve kurs.5 konuları", hits) == []
+
+
+def test_nothing_changed_does_not_take_heavy_lock(index, folder, monkeypatch):
+    index.index_folder(folder)
+
+    class Boom:
+        def __enter__(self):
+            raise AssertionError("heavy lock taken although nothing changed")
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr("office.pdf_index.HEAVY_LOCK", Boom())
+    assert index.index_folder(folder) == 0

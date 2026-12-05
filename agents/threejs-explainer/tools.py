@@ -30,6 +30,12 @@ def extract_scene_js(text: str) -> str | None:
     return m.group(1).strip() if m else None
 
 
+def _module_source(js: str, title: str = "sahne", seconds: int = DEFAULT_SECONDS) -> str:
+    """The page's module script with the model code in place: what the browser will actually parse."""
+    page = render_page(js, title, seconds)
+    return re.search(r'<script type="module">(.*?)</script>', page, re.S).group(1)
+
+
 def check_scene_js(js: str, *, run=subprocess.run) -> list[str]:
     findings: list[str] = []
     if not re.search(r"function\s+buildScene\s*\(", js):
@@ -41,7 +47,7 @@ def check_scene_js(js: str, *, run=subprocess.run) -> list[str]:
             findings.append(message)
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "scene.mjs"
-        path.write_text(js)
+        path.write_text(_module_source(js))  # whole module: catches collisions with the shell too
         try:
             proc = run(["node", "--check", str(path)], capture_output=True, text=True)
         except FileNotFoundError:

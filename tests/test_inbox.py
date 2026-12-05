@@ -171,3 +171,38 @@ def test_default_imap_factory_verifies_certificates(mod, monkeypatch):
     ctx = captured["ssl_context"]
     assert captured["host"] == "imap.example.com"
     assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname is True
+
+
+def test_scheduled_tick_without_new_mail_skips_model_and_news(mod, ctx, store, agents):
+    sched = {**ctx, "trigger": "cron: */15 * * * *"}
+    calls = []
+
+    def call(model, messages, **kw):
+        calls.append(model)
+        return fake_response("Özet.")
+
+    first = run_agent(agents["inbox"], "tara", sched, store=store, task_id="t1", call=call)
+    assert mod.has_news(first.sources) and calls  # first look: everything is new
+
+    calls.clear()
+    second = run_agent(agents["inbox"], "tara", sched, store=store, task_id="t2", call=call)
+    assert calls == []  # no new mail: the local model does not even run
+    assert not mod.has_news(second.sources) and second.text == ""
+
+
+def test_panel_question_still_answers_without_new_mail(mod, ctx, store, agents):
+    sched = {**ctx, "trigger": "cron: */15 * * * *"}
+    run_agent(agents["inbox"], "tara", sched, store=store, task_id="t1",
+              call=lambda model, messages, **kw: fake_response("Özet."))
+    out = run_agent(agents["inbox"], "mailleri özetle", ctx, store=store, task_id="t2",
+                    call=lambda model, messages, **kw: fake_response("Cevap."))
+    assert out.text == "Cevap."
+
+
+def test_identical_pending_draft_is_not_proposed_twice(ctx, store, agents):
+    call = lambda model, messages, **kw: fake_response(_draft(
+        {"yanit": None, "kime": "mentor", "konu": "Teslim", "govde": "Merhaba."}))
+    a = run_agent(agents["inbox"], "mentora yaz", ctx, store=store, task_id="t1", call=call)
+    b = run_agent(agents["inbox"], "mentora yaz", ctx, store=store, task_id="t2", call=call)
+    assert len(store.approvals()) == 1
+    assert a.pending_approvals == b.pending_approvals

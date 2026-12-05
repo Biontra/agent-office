@@ -104,8 +104,10 @@ def run_agent(spec: AgentSpec, task: str, context: dict, *, store: Store, task_i
         action = item.get("action", "")
         payload = item.get("payload", {})
         if requires_approval(action, source) or action in spec.needs_approval:
-            out.pending_approvals.append(
-                store.add_approval(task_id, spec.name, action, payload, f"{spec.name} önerdi", source))
+            existing = store.pending_duplicate(spec.name, action, payload)  # same draft, same ask: once
+            out.pending_approvals.append(existing if existing is not None else
+                                         store.add_approval(task_id, spec.name, action, payload,
+                                                            f"{spec.name} önerdi", source))
         else:
             out.actions.append(item)
     return out

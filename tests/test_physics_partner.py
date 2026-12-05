@@ -267,3 +267,17 @@ def test_handoff_no_model_keeps_pending_approvals(office):
     reply = handle("Fizik partneri: dosyayı sil, nasıl biliyoruz", office_dir=office, call=down, env=ENV)
     assert reply.text.startswith("Hiçbir modele ulaşamadım")
     assert reply.pending_approvals and "Onayını bekliyor" in reply.text
+
+
+def test_non_kaan_callers_skip_handoff(office):
+    """Scheduler / MCP calls (handoff=False) never enter or suspend Kaan's physics session."""
+    models = Models([turn("Bunu nasıl biliyoruz?")])
+    handle(SENTENCE, office_dir=office, call=models, env=ENV)  # Kaan opens a session
+    store = Store(office / "memory" / "office.db")
+    assert store.active_session() is not None
+
+    models.calls.clear()
+    reply = handle("Bu hafta ne var?", office_dir=office, call=models, env=ENV, handoff=False)
+    assert "physics" not in models.kinds()
+    assert store.active_session() is not None  # not suspended
+    assert reply.text

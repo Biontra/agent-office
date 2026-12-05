@@ -90,3 +90,32 @@ def test_handler_error_gives_short_message(tmp_path):
                lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "merhaba"}))
     assert _text(res) == "Sekreter şu an cevap veremedi."
     assert "gizli" not in _text(res)
+
+
+def _office_with_agents(tmp_path):
+    _setup(tmp_path)
+    for name, sensitive in (("inbox", True), ("planner", False)):
+        d = tmp_path / "agents" / name
+        d.mkdir(parents=True)
+        (d / "agent.yaml").write_text(
+            f"role: x\nmodel: ollama/qwen3:4b\nsensitive: {'true' if sensitive else 'false'}\n")
+
+
+def test_sensitive_contribution_never_reaches_mcp_client(tmp_path):
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    reply = SimpleNamespace(text="Mentor'dan mail: gizli@example.com notu",
+                            outputs=[AgentOutput(agent="inbox", text="gizli içerik")], task_id="t1")
+    server = build_server(tmp_path, handler=lambda s, **kw: reply)
+    res = _run(server, lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"}))
+    assert _text(res) == "Yeni sonuç hazır, panele bak."
+    assert "gizli" not in _text(res)
+
+
+def test_non_sensitive_reply_unchanged_over_mcp(tmp_path):
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    reply = SimpleNamespace(text="Plan hazır.", outputs=[AgentOutput(agent="planner", text="x")], task_id="t1")
+    server = build_server(tmp_path, handler=lambda s, **kw: reply)
+    res = _run(server, lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "planla"}))
+    assert _text(res) == "Plan hazır."

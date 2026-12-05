@@ -72,6 +72,14 @@ class Store:
             )
             return cur.lastrowid
 
+    def pending_duplicate(self, agent: str, action: str, payload: dict) -> int | None:
+        """Id of an identical approval that is still pending, if any."""
+        body = json.dumps(payload, ensure_ascii=False)
+        with self._conn() as c:
+            row = c.execute("SELECT id FROM approvals WHERE status='pending' AND agent=? AND action=? AND payload=?"
+                            " ORDER BY id LIMIT 1", (agent, action, body)).fetchone()
+        return row["id"] if row else None
+
     @staticmethod
     def _approval(row: sqlite3.Row) -> dict:
         d = dict(row)
@@ -85,14 +93,14 @@ class Store:
 
     def decide(self, approval_id: int, approved: bool) -> dict:
         with self._conn() as c:
+            # one conditional UPDATE: of two concurrent approves exactly one wins
+            cur = c.execute("UPDATE approvals SET status=? WHERE id=? AND status='pending'",
+                            ("approved" if approved else "rejected", approval_id))
             row = c.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
             if row is None:
                 raise KeyError(approval_id)
-            if row["status"] != "pending":
+            if cur.rowcount != 1:
                 raise ValueError(f"{approval_id}: zaten {row['status']}")
-            c.execute("UPDATE approvals SET status=? WHERE id=?",
-                      ("approved" if approved else "rejected", approval_id))
-            row = c.execute("SELECT * FROM approvals WHERE id=?", (approval_id,)).fetchone()
         return self._approval(row)
 
     def month_cost(self) -> float:

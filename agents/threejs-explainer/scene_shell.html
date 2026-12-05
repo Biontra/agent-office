@@ -26,9 +26,13 @@ import * as THREE from "three";
 window.SCENE_SECONDS = __SECONDS__;
 const TITLE = __TITLE_JSON__;
 
+/* Model code lives in its own function scope: its top-level names cannot collide with the shell below. */
+const { buildScene, update } = (() => {
 /* ---- model gövdesi başlangıç ---- */
 __SCENE_JS__
 /* ---- model gövdesi bitiş ---- */
+return { buildScene, update };
+})();
 
 const canvas = document.getElementById("c");
 const stage = document.getElementById("stage");

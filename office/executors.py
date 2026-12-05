@@ -37,6 +37,8 @@ def _calendar_write(payload: dict, office_dir: Path, env) -> str:
 def _send(approval: dict, office_dir: Path) -> str:
     payload = approval.get("payload") or {}
     msg = EmailMessage()
+    if not str(payload.get("to") or "").strip():  # e.g. a keyword marker approval: no recipient, no draft
+        return NOT_APPLIED_BAD_INFO
     try:
         msg["To"] = str(payload.get("to", ""))
         msg["Subject"] = str(payload.get("subject", ""))
