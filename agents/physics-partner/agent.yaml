@@ -1,0 +1,13 @@
+role: Fizik fikrini hocan gibi sorgular, cevabı vermez; iddia hep Kaan'ın cümlesi kalır. Yalnız sekreterin devir oturumuyla çalışır.
+model: gemini/gemini-3.5-flash
+fallback:
+  - groq/openai/gpt-oss-120b
+  - ollama/qwen3:4b
+tools: []
+needs_approval: []
+skills: [sokratik-sorgu]
+sensitive: false
+enabled: true
+handoff_only: true
+triggers:
+  - "event: before_event:fizik|fens111:60"

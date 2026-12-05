@@ -1,0 +1,269 @@
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from office.agent_runner import load_tools
+from office.config import load_agents
+from office.handoff import END_WORDS, HANDOFF_WORDS, wants_end, wants_handoff
+from office.secretary import handle, parse_plan
+from office.store import Store
+from tests.conftest import fake_response
+from tests.test_secretary import ENV, make_office, route
+
+ROOT = Path(__file__).resolve().parent.parent
+SENTENCE = "Fizik partneri: Dünya dönüyor çünkü Güneş doğudan doğuyor"
+
+
+def turn(mesaj="Bunu neye dayandırıyorsun", hamle="soru", iddia_mi=False, **kw):
+    base = {"hamle": hamle, "mesaj": mesaj, "iddia_mi": iddia_mi,
+            "degerlendirme": {"durum": "henüz sınanmadı", "gerekce": "daha sınanmadı"},
+            "basamak": 1, "acik_itiraz": "", "tarih_notlari": []}
+    base.update(kw)
+    return base
+
+
+class Models:
+    """Routes by system prompt; physics replies come from a queue of dicts / raw strings."""
+
+    def __init__(self, physics, plan=None):
+        self.physics = list(physics)
+        self.plan = json.dumps(plan or route(("project-watch", "bak")))
+        self.calls = []  # (kind, user)
+
+    def __call__(self, model, messages, **kw):
+        system, user = messages[0]["content"], messages[-1]["content"]
+        if "birleştiriyorsun" in system:
+            return fake_response("Birleşik cevap.")
+        if "sekreterisin" in system:
+            self.calls.append(("plan", user))
+            return fake_response(self.plan)
+        if system.startswith("AJAN"):
+            self.calls.append(("agent", user))
+            return fake_response("repolar tamam")
+        self.calls.append(("physics", user))
+        nxt = self.physics.pop(0)
+        return fake_response(nxt if isinstance(nxt, str) else json.dumps(nxt, ensure_ascii=False))
+
+    def kinds(self):
+        return [k for k, _ in self.calls]
+
+
+@pytest.fixture
+def office(tmp_path, monkeypatch):
+    monkeypatch.setenv("PHYSICS_DIR", str(ROOT / "examples" / "physics"))
+    make_office(tmp_path, agents=("project-watch",))
+    shutil.copytree(ROOT / "agents" / "physics-partner", tmp_path / "agents" / "physics-partner",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    return tmp_path
+
+
+@pytest.fixture
+def mod():
+    return load_tools(load_agents(ROOT / "agents")["physics-partner"])
+
+
+def run(office, sentence, models):
+    return handle(sentence, office_dir=office, call=models, env=ENV)
+
+
+def sessions(office):
+    return Store(office / "memory/office.db")
+
+
+def test_card_values():
+    spec = load_agents(ROOT / "agents")["physics-partner"]
+    assert spec.model == "gemini/gemini-3.5-flash"
+    assert spec.fallback == ["groq/openai/gpt-oss-120b", "ollama/qwen3:4b"]
+    assert spec.handoff_only and spec.skills == ["sokratik-sorgu"] and not spec.sensitive
+    assert spec.triggers == ["event: before_event:fizik|fens111:60"]
+
+
+def test_handoff_words():
+    assert "nasıl biliyoruz" in HANDOFF_WORDS and "yeter" in END_WORDS
+    assert wants_handoff("Fizik partneri: selam") and wants_handoff("Bunu neye dayanarak söylüyorlar")
+    assert not wants_handoff("Remzi'yi ara")
+    assert wants_end("bitir") and wants_end("Yeter.") and wants_end("bitir şunu")
+    assert not wants_end("bitirdim sanırım") and not wants_end("")
+
+
+def test_handoff_opens_session_and_passes_sentence_verbatim(office):
+    models = Models([turn("Bunu neye dayandırıyorsun?")])
+    reply = run(office, SENTENCE, models)
+    assert reply.text == "Bunu neye dayandırıyorsun?"
+    kind, user = models.calls[0]
+    assert kind == "physics" and SENTENCE in user
+    assert models.kinds() == ["physics"]  # the secretary never planned or merged
+    active = sessions(office).active_session()
+    assert active["agent"] == "physics-partner" and active["state"]["konu"] == SENTENCE
+
+
+def test_iddia_only_from_kaan(mod, store):
+    reply = turn("Başka bir iddia: Dünya düzdür", iddia_mi=True)
+    models = Models([reply])
+    sentence = "Bence Dünya dönüyor"
+    msg, state, hamle = mod.take_turn(sentence, mod.new_state(sentence), store=store, task_id="t",
+                                      call=models, env=ENV, chain=["groq/x"])
+    assert state["iddia"][-1]["metin"] == sentence
+    assert all("düzdür" not in i["metin"] for i in state["iddia"])
+
+
+def test_two_questions_rejected_then_retry(mod, store):
+    models = Models([turn("Neden? Nasıl?"), turn("Hangisini gözlüyorsun?")])
+    msg, state, hamle = mod.take_turn("x", mod.new_state("x"), store=store, task_id="t",
+                                      call=models, env=ENV, chain=["groq/x"])
+    assert models.kinds() == ["physics", "physics"]
+    assert msg == "Hangisini gözlüyorsun?"
+
+
+def test_broken_turn_returns_fixed_question(mod, store):
+    models = Models(["bu json değil", "{bozuk"])
+    state0 = mod.new_state("Dünya dönüyor")
+    msg, state, hamle = mod.take_turn("Dünya dönüyor", state0, store=store, task_id="t",
+                                      call=models, env=ENV, chain=["groq/x"])
+    assert msg == mod.FIXED_QUESTION == "Bu fikrini neye dayanarak söylüyorsun?"
+    assert hamle == "soru" and state["iddia"] == [] and len(models.calls) == 2
+
+
+def test_documented_note_needs_verbatim_passage(mod):
+    sources = {"warmup s.1": "Yıldız kayması ilk kez 1838'de ölçüldü."}
+    note = {"etiket": "belgelenmiş", "bilgi": "b", "kaynak": "warmup s.1",
+            "pasaj": "1838'de ölçüldü", "destekler": "tarihi", "desteklemez": "nedeni"}
+    assert mod.check_turn(turn(tarih_notlari=[note]), sources) == []
+    bad = {**note, "pasaj": "1840'ta ölçüldü"}
+    assert mod.check_turn(turn(tarih_notlari=[bad]), sources)
+    assert mod.check_turn(turn(tarih_notlari=[{**note, "pasaj": ""}]), sources)
+    assert mod.check_turn(turn(tarih_notlari=[{**note, "desteklemez": ""}]), sources)
+    assert mod.check_turn(turn(tarih_notlari=[{**bad, "etiket": "makul varsayım"}]), sources) == []
+    assert mod.check_turn(turn(hamle="uydur"), sources)
+    assert mod.check_turn(turn(degerlendirme={"durum": "kesin doğru", "gerekce": "x"}), sources)
+
+
+def test_documented_note_rejected_in_a_turn(mod, store):
+    bad = {"etiket": "belgelenmiş", "bilgi": "b", "kaynak": "k", "pasaj": "uydurma pasaj",
+           "destekler": "a", "desteklemez": "b"}
+    models = Models([turn(tarih_notlari=[bad]), turn(tarih_notlari=[bad])])
+    msg, state, hamle = mod.take_turn("x", mod.new_state("x"), store=store, task_id="t",
+                                      call=models, env=ENV, chain=["groq/x"])
+    assert msg == mod.FIXED_QUESTION and state["tarih_notlari"] == []
+
+
+def test_off_topic_suspends_and_routes(office):
+    run(office, SENTENCE, Models([turn("Neye dayanıyorsun?")]))
+    models = Models([turn("", hamle="konu_disi")])
+    reply = run(office, "repolarımın durumu ne?", models)
+    store = sessions(office)
+    assert store.active_session() is None
+    assert store.suspended_session("physics-partner") is not None
+    assert [o.agent for o in reply.outputs][0] == "project-watch"
+    assert models.kinds()[:2] == ["physics", "plan"]
+
+
+def test_resume_suspended_session(office):
+    run(office, SENTENCE, Models([turn("Neye dayanıyorsun?")]))
+    run(office, "repolarımın durumu ne?", Models([turn("", hamle="konu_disi")]))
+    store = sessions(office)
+    sid = store.suspended_session("physics-partner")["id"]
+    reply = run(office, "fizik partneri devam", Models([turn("Kaldığımız yerden: neyi gözlüyorsun?")]))
+    active = store.active_session()
+    assert active["id"] == sid and active["status"] == "active"
+    assert reply.text == "Kaldığımız yerden: neyi gözlüyorsun?"
+
+
+def test_end_returns_closing_card(office):
+    claim = "Dünya dönüyor çünkü gün doğuyor"
+    run(office, "Fizik partneri: " + claim,
+        Models([turn("Neyle ayırırdın?", iddia_mi=True, acik_itiraz="Gözlem iki açıklamayla da uyumlu")]))
+    models = Models([])
+    reply = run(office, "bitir", models)
+    assert "Fizik partneri: " + claim in reply.text
+    assert "En güçlü itiraz: Gözlem iki açıklamayla da uyumlu" in reply.text
+    assert "Hocana götüreceğin soru: bunu sen yaz." in reply.text
+    assert models.calls == []  # closing needs no model
+    store = sessions(office)
+    assert store.active_session() is None and store.suspended_session("physics-partner") is None
+
+
+def test_closing_card_without_claim(mod):
+    card = mod.closing_card(mod.new_state("x"))
+    assert "(henüz yazmadın)" in card and card.startswith("Kendi cümlenle iddian:")
+
+
+def test_fetch_only_when_url(mod, store, monkeypatch):
+    seen = []
+    monkeypatch.setattr(mod, "call_tool", lambda server, tool, args: seen.append((server, tool, args)) or "sayfa")
+    models = Models([turn(), turn()])
+    kw = dict(store=store, task_id="t", call=models, env=ENV, chain=["groq/x"])
+    mod.take_turn("nasıl biliyoruz", mod.new_state("a"), **kw)
+    assert seen == []
+    mod.take_turn("bak https://example.org/a nasıl biliyoruz", mod.new_state("a"), **kw)
+    assert seen == [("fetch", "fetch", {"url": "https://example.org/a"})]
+
+
+def test_gather_picks_newest_warmup(mod, tmp_path, monkeypatch):
+    (tmp_path / "FENS111_WarmUp_3.txt").write_text("eski")
+    (tmp_path / "FENS111_WarmUp_4.txt").write_text("yeni kağıt")
+    monkeypatch.setenv("PHYSICS_DIR", str(tmp_path))
+    src = mod.gather("hazırlan", {})
+    assert src["warmup"] == "yeni kağıt"
+    assert "nasıl biliyoruz" in src["gorev"]
+
+
+def test_physics_not_routable(office):
+    agents = load_agents(office / "agents")
+    assert agents["physics-partner"].handoff_only
+    plan = parse_plan(json.dumps(route(("physics-partner", "sorgula"))), agents)
+    assert plan.kind == "ask"
+    plan = parse_plan(json.dumps(route(("physics-partner", "sorgula"), ("project-watch", "bak"))), agents)
+    assert plan.steps == [("project-watch", "bak")]
+    from office.secretary import render_prompt
+    assert "physics-partner" not in render_prompt(agents, "{agents}")
+
+
+# --- fix round 1 ---
+
+def proactive(mod, store, tmp_path, model_text):
+    from office.agent_runner import run_agent
+    spec = load_agents(ROOT / "agents")["physics-partner"]
+    calls = []
+
+    def call(model, messages, **kw):
+        calls.append(messages)
+        return fake_response(model_text)
+
+    out = run_agent(spec, "hazırlan", {"trigger": "before_event"}, store=store, task_id="t",
+                    call=call, env=ENV)
+    return out, calls
+
+
+@pytest.mark.parametrize("raw,expected", [
+    (json.dumps(turn("Bunu nasıl biliyoruz?")), "Bunu nasıl biliyoruz?"),
+    ("Dünya döndüğünü nasıl biliyoruz?", "Dünya döndüğünü nasıl biliyoruz?"),
+])
+def test_proactive_output_is_one_plain_question(mod, store, tmp_path, raw, expected):
+    out, _ = proactive(mod, store, tmp_path, raw)
+    assert out.text == expected
+
+
+@pytest.mark.parametrize("raw", [
+    json.dumps(turn("Neden? Nasıl?")),
+    "Neden? Nasıl biliyoruz?",
+    "{bozuk json ?",
+    json.dumps(turn("x", hamle="uydur")),
+    "",
+])
+def test_proactive_bad_output_falls_back_to_fixed_question(mod, store, tmp_path, raw):
+    out, _ = proactive(mod, store, tmp_path, raw)
+    assert out.text == mod.FIXED_QUESTION
+
+
+def test_handoff_no_model_keeps_pending_approvals(office):
+    def down(model, messages, **kw):
+        if "sekreterisin" in messages[0]["content"]:
+            raise AssertionError("plan must not run")
+        raise RuntimeError("down")
+
+    reply = handle("Fizik partneri: dosyayı sil, nasıl biliyoruz", office_dir=office, call=down, env=ENV)
+    assert reply.text.startswith("Hiçbir modele ulaşamadım")
+    assert reply.pending_approvals and "Onayını bekliyor" in reply.text

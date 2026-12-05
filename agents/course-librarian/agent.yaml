@@ -1,0 +1,12 @@
+role: Ders notlarında ve PDF'lerde arar; cevabı dosya adı ve sayfa numarasıyla atıf yaparak verir. Kaynakta olmayanı uydurmaz.
+model: cohere/command-r-08-2024
+fallback:
+  - gemini/gemini-flash-lite-latest
+  - ollama/qwen3:4b
+tools: [filesystem.list_directory]
+needs_approval: []
+skills: []
+sensitive: false
+enabled: true
+triggers:
+  - "event: new_file:${COURSE_DIR:-examples/courses}"

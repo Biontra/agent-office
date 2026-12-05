@@ -1,0 +1,2 @@
+MATH101 Calculus - Hafta 5: Türev
+Türev bir fonksiyonun değişim hızıdır.Zincir kuralı: bileşke fonksiyonun türevi iç ve dış türevin çarpımıdır.Limit ve süreklilik tekrar: epsilon delta tanımı.

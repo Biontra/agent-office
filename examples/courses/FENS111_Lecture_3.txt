@@ -1,0 +1,3 @@
+FENS111 Fizik - Ders 3: Kuvvet ve Hareket
+Bu derste kuvvet kavramini ve Newton yasalarini tanitiyoruz. Newton birinci yasa: dis kuvvet yoksa cisim durumunu korur.
+Newton ikinci yasa: F = m a. Newton ucuncu yasa degil, Newton üçüncü yasa: her etkiye eşit ve zıt bir tepki vardır. Roket itişi buna örnektir.Sürtünme kuvveti yüzeye dik kuvvetle orantılıdır.
