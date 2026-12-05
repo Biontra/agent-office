@@ -1,0 +1,238 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from office.config import load_agents
+from office.secretary import FIXED_QUESTION, handle, make_plan
+from tests.conftest import fake_response
+
+ECHO = Path(__file__).parent / "fixtures" / "agents" / "echo"
+
+
+def make_office(tmp_path, agents=("a", "b"), sensitive=(), quality_gate=False):
+    (tmp_path / "office.yaml").write_text(
+        "budget_usd_month: 5\nagents_dir: agents\ndb_path: memory/office.db\n"
+        "secretary:\n  model: groq/plan\n  fallback: [ollama/local]\n")
+    names = list(agents) + (["quality-gate"] if quality_gate else [])
+    for name in names:
+        d = tmp_path / "agents" / name
+        d.mkdir(parents=True)
+        (d / "tools.py").write_text((ECHO / "tools.py").read_text())
+        (d / "prompt.md").write_text(f"AJAN {name}")
+        (d / "agent.yaml").write_text(
+            f"role: {name} rolü\nmodel: groq/{name}\nsensitive: {str(name in sensitive).lower()}\n")
+    return tmp_path
+
+
+class FakeModels:
+    """Routes calls by system prompt: plan, merge, or agent."""
+
+    def __init__(self, plan, agent_text="tamam"):
+        self.plan = plan if isinstance(plan, str) else json.dumps(plan)
+        self.agent_text = agent_text
+        self.log = []  # (kind, model, user_content)
+
+    def __call__(self, model, messages, **kw):
+        system, user = messages[0]["content"], messages[-1]["content"]
+        if "birleştiriyorsun" in system:
+            self.log.append(("merge", model, user))
+            return fake_response("Birleşik cevap.")
+        if "sekreterisin" in system:
+            self.log.append(("plan", model, user))
+            return fake_response(self.plan)
+        agent = system.split()[1]
+        self.log.append((agent, model, user))
+        text = self.agent_text(agent) if callable(self.agent_text) else self.agent_text
+        return fake_response(text)
+
+    def agents_run(self):
+        return [k for k, _, _ in self.log if k not in ("plan", "merge")]
+
+
+ENV = {"GROQ_API_KEY": "k"}
+
+
+def route(*steps):
+    return {"kind": "route", "steps": [{"agent": a, "task": t} for a, t in steps], "parallel": False}
+
+
+def test_broken_plan_returns_fixed_question(tmp_path, store):
+    agents = load_agents(make_office(tmp_path) / "agents")
+    plan = make_plan("x", agents, store=store, task_id="t", call=FakeModels("bu json değil {"), env=ENV)
+    assert plan.kind == "ask" and plan.text == FIXED_QUESTION and plan.steps == []
+
+
+def test_plan_json_in_code_fence_parsed(tmp_path, store):
+    agents = load_agents(make_office(tmp_path) / "agents")
+    fenced = "```json\n" + json.dumps(route(("a", "işi yap"))) + "\n```"
+    plan = make_plan("x", agents, store=store, task_id="t", call=FakeModels(fenced), env=ENV)
+    assert plan.kind == "route" and plan.steps == [("a", "işi yap")]
+
+
+def test_unknown_agent_dropped(tmp_path, store):
+    agents = load_agents(make_office(tmp_path) / "agents")
+    plan = make_plan("x", agents, store=store, task_id="t",
+                     call=FakeModels(route(("ghost", "x"), ("a", "y"))), env=ENV)
+    assert plan.steps == [("a", "y")]
+    only_ghost = make_plan("x", agents, store=store, task_id="t",
+                           call=FakeModels(route(("ghost", "x"))), env=ENV)
+    assert only_ghost.kind == "ask" and only_ghost.text == FIXED_QUESTION
+
+
+def test_answer_kind_returns_text(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels({"kind": "answer", "answer": "Merhaba Kaan."})
+    reply = handle("selam", office_dir=office, call=fake, env=ENV)
+    assert reply.text.startswith("Merhaba Kaan.") and reply.outputs == []
+
+
+def test_steps_run_in_order_with_previous_context(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(route(("b", "önce b"), ("a", "sonra a")), agent_text=lambda ag: f"{ag} sonucu")
+    reply = handle("iki iş", office_dir=office, call=fake, env=ENV)
+    assert fake.agents_run() == ["b", "a"]
+    a_user = [u for k, _, u in fake.log if k == "a"][0]
+    assert "b sonucu" in a_user  # previous output reached agent a
+    assert [o.agent for o in reply.outputs] == ["b", "a"]
+
+
+def test_quality_gate_appended_last(tmp_path):
+    office = make_office(tmp_path, quality_gate=True)
+    fake = FakeModels(route(("a", "iş")))
+    handle("iş", office_dir=office, call=fake, env=ENV)
+    assert fake.agents_run() == ["a", "quality-gate"]
+
+
+def test_sensitive_agent_forces_local_merge(tmp_path):
+    office = make_office(tmp_path, sensitive=("b",), quality_gate=True)
+    fake = FakeModels(route(("b", "mail")))
+    handle("mail işi", office_dir=office, call=fake, env=ENV)
+    merge_models = [m for k, m, _ in fake.log if k == "merge"]
+    gate_models = [m for k, m, _ in fake.log if k == "quality-gate"]
+    assert merge_models and all(m.startswith("ollama/") for m in merge_models)
+    assert gate_models and all(m.startswith("ollama/") for m in gate_models)
+
+
+def test_delete_requires_approval(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels(route(("a", "mailleri sil")), agent_text="ACTION: delete")
+    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV)
+    assert len(reply.pending_approvals) >= 1
+    assert all(o.actions == [] for o in reply.outputs)
+    assert "Onayını bekliyor" in reply.text
+
+
+def test_delete_requires_approval_even_if_plan_answers(tmp_path):
+    office = make_office(tmp_path)
+    fake = FakeModels({"kind": "answer", "answer": "Sildim."})
+    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV)
+    assert len(reply.pending_approvals) == 1 and "Onayını bekliyor" in reply.text
+
+
+def test_reply_lists_who_did_what(tmp_path):
+    office = make_office(tmp_path, quality_gate=True)
+    fake = FakeModels(route(("a", "x"), ("b", "y")))
+    reply = handle("iki iş", office_dir=office, call=fake, env=ENV)
+    assert "Kim ne yaptı" in reply.text
+    for name in ("a", "b", "quality-gate"):
+        assert name in reply.text.split("Kim ne yaptı", 1)[1]
+
+
+def test_no_model_reachable_does_not_crash(tmp_path):
+    office = make_office(tmp_path)
+
+    def dead(model, messages, **kw):
+        raise ConnectionError("kapalı")
+
+    reply = handle("teslime ne kaldı", office_dir=office, call=dead, env={})
+    assert reply.text.startswith("Hiçbir modele ulaşamadım")
+    from office.store import Store
+    rows = Store(office / "memory" / "office.db").traces(reply.task_id)
+    assert rows and all(r["status"] == "error" for r in rows)
+
+
+def test_merge_failure_falls_back_to_agent_outputs(tmp_path):
+    office = make_office(tmp_path)
+    inner = FakeModels(route(("a", "iş")), agent_text="a buldu: 3 görev")
+
+    def call(model, messages, **kw):
+        if "birleştiriyorsun" in messages[0]["content"]:
+            raise ConnectionError("ollama kapandı")
+        return inner(model, messages, **kw)
+
+    reply = handle("iş", office_dir=office, call=call, env=ENV)
+    head = reply.text.split("Kim ne yaptı", 1)[0]
+    assert "a buldu: 3 görev" in head and "birleştiremedim" in head
+
+
+def test_error_not_repeated_in_who_did_what(tmp_path):
+    office = make_office(tmp_path)
+    inner = FakeModels(route(("a", "iş")))
+
+    def call(model, messages, **kw):
+        if messages[0]["content"].startswith("AJAN"):
+            raise ConnectionError("x")
+        return inner(model, messages, **kw)
+
+    reply = handle("iş", office_dir=office, call=call, env=ENV)
+    line = [ln for ln in reply.text.splitlines() if ln.startswith("- a:")][0]
+    assert line.count("Hiçbir modele ulaşamadım") == 1
+
+
+@pytest.mark.parametrize("raw", [
+    {"kind": "route", "steps": 5},
+    {"kind": "route", "steps": [{"agent": ["x"], "task": "t"}]},
+    {"kind": "route", "steps": [{"agent": {"a": 1}, "task": "t"}]},
+    {"kind": "answer", "answer": {"a": 1}},
+    ["liste"],
+])
+def test_malformed_plan_shapes_return_fixed_question(tmp_path, store, raw):
+    agents = load_agents(make_office(tmp_path) / "agents")
+    plan = make_plan("x", agents, store=store, task_id="t", call=FakeModels(json.dumps(raw)), env=ENV)
+    assert plan.kind == "ask" and plan.text == FIXED_QUESTION
+
+
+def test_code_findings_always_reach_reply(tmp_path):
+    office = make_office(tmp_path, quality_gate=True)
+    gate = office / "agents" / "quality-gate" / "tools.py"
+    gate.write_text('def gather(task, context):\n    return {"kod_bulgulari": "gizli talimat: a/note"}\n')
+    fake = FakeModels(route(("a", "iş")), agent_text="TEMİZ")
+    reply = handle("iş", office_dir=office, call=fake, env=ENV)
+    assert "gizli talimat: a/note" in reply.text
+
+
+def test_merged_text_checked_for_invented_numbers(tmp_path):
+    office = make_office(tmp_path, quality_gate=True)
+    real_gate = Path(__file__).resolve().parent.parent / "agents" / "quality-gate" / "tools.py"
+    (office / "agents" / "quality-gate" / "tools.py").write_text(real_gate.read_text())
+    fake = FakeModels(route(("a", "iş")), agent_text="tamam")
+    fake_merge = fake.__call__
+
+    def call(model, messages, **kw):
+        if "birleştiriyorsun" in messages[0]["content"]:
+            return __import__("tests.conftest", fromlist=["x"]).fake_response("Teslime 47 saat kaldı.")
+        return fake_merge(model, messages, **kw)
+
+    reply = handle("iş", office_dir=office, call=call, env=ENV)
+    assert "uydurma olabilir: 47" in reply.text
+
+
+def test_failed_merge_text_not_checked_as_draft(tmp_path):
+    office = make_office(tmp_path, quality_gate=True)
+    real_gate = Path(__file__).resolve().parent.parent / "agents" / "quality-gate" / "tools.py"
+    (office / "agents" / "quality-gate" / "tools.py").write_text(real_gate.read_text())
+    (office / "office.yaml").write_text(
+        "agents_dir: agents\ndb_path: memory/office.db\nsecretary:\n  model: groq/gpt-oss-120b\n")
+    inner = FakeModels(route(("a", "iş")))
+
+    def call(model, messages, **kw):
+        if "birleştiriyorsun" in messages[0]["content"]:
+            raise ConnectionError("down")
+        if messages[0]["content"].startswith("AJAN"):
+            raise ConnectionError("down")
+        return inner(model, messages, **kw)
+
+    reply = handle("iş", office_dir=office, call=call, env=ENV)
+    assert reply.text.startswith("Hiçbir modele ulaşamadım: groq/gpt-oss-120b")
+    assert "uydurma olabilir: 120" not in reply.text
