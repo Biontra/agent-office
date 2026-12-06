@@ -75,7 +75,9 @@ $("task").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("busy").textContent = "Çalışıyor…";
   try {
-    const r = await api("/task", {sentence: $("sentence").value});
+    const sentence = $("sentence").value.trim() || $("sentence").placeholder;
+    $("sentence").value = sentence;
+    const r = await api("/task", {sentence});
     show(r.text); await loadTrace(r.task_id);
   } catch (err) { show("Hata: " + err.message); }
   $("busy").textContent = ""; loadApprovals(); loadPrefs(); loadNotes();

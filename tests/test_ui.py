@@ -171,3 +171,10 @@ def test_pending_approvals_carry_what_and_to_whom(tmp_path):
 def test_index_shows_summary_and_result():
     html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
     assert "a.summary" in html and "r.result" in html
+
+
+def test_empty_box_sends_the_example_sentence():
+    # Gri örnek cümle yalnız placeholder; kutu boşken Gönder "Boş görev" hatası vermesin, örneği göndersin.
+    html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
+    assert '$("sentence").value.trim() || $("sentence").placeholder' in html
+    assert '{sentence: $("sentence").value}' not in html
