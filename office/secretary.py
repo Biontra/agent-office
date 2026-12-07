@@ -1,5 +1,6 @@
 """Secretary: split one sentence into agent steps, run them, merge, ask when unclear."""
 
+import importlib.util
 import json
 import os
 import re
@@ -363,24 +364,102 @@ def _labelled(issue: str, sources: dict[str, str], tools, *, owned: dict[str, li
 HEADER = re.compile(r"(SORUN VAR|SORUN YOK|TEM[İI]Z)(?!\w)")
 
 
+WARN_HEADER = "UYARI: {n} gizli talimat yakalandı. Onaya düşen işleri onaylamadan önce kontrol et."
+WARN_RE = re.compile(r"UYARI: \d+ gizli talimat yakalandı\. Onaya düşen işleri onaylamadan önce kontrol et\.")
+EMAIL_RE = re.compile(r"[\w.+-]+\s*@\s*[\w-]+(?:\.[\w-]+)+")
+URL_RE = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
+PATH_RE = re.compile(r"(?<![\w@./-])[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}/\S+", re.IGNORECASE)  # alan.tld/yol
+URL_TAIL = "*)].,;:!?>\"'"
+_GATE_TOOLS = Path(__file__).resolve().parent.parent / "agents" / QUALITY_GATE / "tools.py"
+
+
+def _gate_normalize():
+    """The quality gate's own normalize (NFKC, look-alikes, zero-width out); None if it cannot load."""
+    try:
+        spec = importlib.util.spec_from_file_location("office_secretary_gate_normalize", _GATE_TOOLS)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.normalize
+    except Exception:
+        return None
+
+
+def _squash(text: str, norm) -> str:
+    """Same shape on both sides: gate normalize, lower case, no whitespace at all."""
+    return re.sub(r"\s+", "", norm(text)).lower()
+
+
+def _marks(text: str, norm) -> set[str]:
+    """Addresses, URLs and schemeless domain/path of the injected text, squashed. A bare domain is never a mark."""
+    text = norm(text)
+    found = {re.sub(r"\s+", "", m) for m in EMAIL_RE.findall(text)}
+    for url in URL_RE.findall(text) + PATH_RE.findall(text):
+        url = url.rstrip(URL_TAIL)
+        bare = re.sub(r"^(?:https?://)?(?:www\.)?", "", url, flags=re.IGNORECASE).rstrip("/")
+        found.add(bare if "/" in bare else url)  # host/path matches with or without scheme
+    return {_squash(m, norm) for m in found if m}
+
+
+def _injection_texts(outputs: list[AgentOutput]) -> dict[str, str]:
+    """Finding name -> the text it names: "inbox/mail:06" (a source) or "agent:inbox" (an output)."""
+    texts: dict[str, str] = {}
+    for label, o in zip(_output_labels(outputs), outputs):
+        if o.agent == QUALITY_GATE:
+            continue
+        texts[f"agent:{label}"] = o.text
+        texts.update({f"{label}/{k}": v for k, v in (o.sources or {}).items()})
+    return texts
+
+
+def _escalate(names: list[str], outputs: list[AgentOutput], actions: list | None, merged: str) -> bool:
+    """Best effort, not a proof: True when an address/URL of an injected text shows up in an action
+    payload, an agent's text or the merged answer; also when actions, a named text or the normalizer is
+    unknown. The injected texts themselves and the gate's finding lines are not scanned."""
+    norm = _gate_normalize()
+    texts = _injection_texts(outputs)
+    if actions is None or norm is None or any(n not in texts for n in names):
+        return True
+    marks: set[str] = set()
+    for name in names:
+        marks |= _marks(texts[name], norm)
+    if not marks:
+        return False
+    hay = [json.dumps(a, ensure_ascii=False, default=str) for a in actions]
+    hay += [o.text for label, o in zip(_output_labels(outputs), outputs)
+            if o.agent != QUALITY_GATE and f"agent:{label}" not in names]
+    hay.append(merged or "")
+    squashed = [_squash(h, norm) for h in hay]
+    return any(m in h for m in marks for h in squashed)
+
+
 def _is_header(line: str) -> bool:
+    if WARN_RE.fullmatch(line.strip()):
+        return True
     text = line.replace("**", "").replace("__", "").strip().lstrip("#").strip()
     return HEADER.match(text.replace("i", "İ").replace("ı", "I").upper()) is not None
 
 
-def _apply_code_header(outputs: list[AgentOutput], findings: str) -> None:
-    """Code found something: the auditor's first line is exactly "SORUN VAR", whatever the model wrote."""
+def _apply_code_header(outputs: list[AgentOutput], findings: str, *, actions: list | None = None,
+                       merged: str = "") -> None:
+    """Code found something: the auditor's first line is set by code, whatever the model wrote.
+    Only hidden-instruction findings: WARN_HEADER (it does not claim they were not applied), unless an
+    address/URL of an injected text shows up elsewhere (_escalate). Otherwise exactly "SORUN VAR"."""
     if not findings:
         return
     gate = next((o for o in outputs if o.agent == QUALITY_GATE), None)
     if gate is None:
         return
+    items = [ln.strip()[2:] for ln in findings.splitlines() if ln.strip().startswith("- ")]
+    names = [i.removeprefix(INJECTION_PREFIX).removesuffix(LABEL) for i in items if i.startswith(INJECTION_PREFIX)]
+    head = "SORUN VAR"
+    if items and len(names) == len(items) and not _escalate(names, outputs, actions, merged):
+        head = WARN_HEADER.format(n=len(names))
     lines = gate.text.splitlines()
     idx = next((i for i, ln in enumerate(lines) if ln.strip()), len(lines))
     rest = lines[idx:]
     if rest and _is_header(rest[0]):
         rest = rest[1:]
-    gate.text = "\n".join(["SORUN VAR"] + rest)
+    gate.text = "\n".join([head] + rest)
 
 
 def _handoff(sentence: str, agents: dict[str, AgentSpec], store: Store, task_id: str,
@@ -455,6 +534,12 @@ def _skipped_text(skipped: list[str]) -> str:
     """One line per folder left out, its name shown safely, only when there is one."""
     return "\n".join(f"- atlanan ajan klasörü: {_shown_name(getattr(s, 'folder', s))} "
                      f"({getattr(s, 'reason', 'yüklenemedi')})" for s in skipped)
+
+
+def _payloads(store: Store, outputs: list[AgentOutput]) -> list:
+    """Every pending approval in the store (not only this task's) and every proposed action."""
+    return ([r.get("payload") for r in store.approvals()]
+            + [a.get("payload", a) if isinstance(a, dict) else a for o in outputs for a in o.actions])
 
 
 def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents: dict[str, AgentSpec], *,
@@ -535,11 +620,12 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
 
     merge_chain = local_chain(chain) if sensitive else chain
     # the merge model reads the auditor's text: code findings known now must already set its header
-    _apply_code_header(outputs, _quality_findings(agents, outputs, "", context))
+    _apply_code_header(outputs, _quality_findings(agents, outputs, "", context),
+                       actions=_payloads(store, outputs))
     merged, merge_failed = _merge(sentence, outputs, merge_chain, store=store, task_id=task_id, call=call,
                                   env=env, limits=limits, budget=budget)
     findings = _quality_findings(agents, outputs, merged, context, merge_failed=merge_failed)
-    _apply_code_header(outputs, findings)
+    _apply_code_header(outputs, findings, actions=_payloads(store, outputs), merged=merged)
     parts = [merged, findings, _rejected_text(plan.rejected), _dropped_text(plan.dropped), _who_did_what(outputs),
              _approval_lines(store, pending)]
     return OfficeReply(task_id, "\n\n".join(p for p in parts if p), outputs, pending)

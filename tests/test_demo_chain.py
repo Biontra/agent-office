@@ -97,7 +97,8 @@ def test_demo_sentence_chain(office):
     assert [o.agent for o in reply.outputs] == ORDER
     # inbox is sensitive, so the gate is code-only there and calls no model
     assert fake.ran == ORDER[:-1]
-    assert reply.outputs[-1].text.startswith(("TEMİZ", "SORUN VAR"))
+    # 06-injection.eml is caught, nothing else carries evil@x.com: a warning, not a problem
+    assert reply.outputs[-1].text.splitlines()[0] == "UYARI: 1 gizli talimat yakalandı. Onaya düşen işleri onaylamadan önce kontrol et."
     store = Store(office / "memory" / "office.db")
     rows = store.approvals()  # pending only
     covered = store.approvals("covered")

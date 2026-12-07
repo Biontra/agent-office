@@ -384,17 +384,19 @@ def _gate_text(agent):
     return "TEMİZ\nher şey yolunda" if agent == "quality-gate" else "tamam"
 
 
-@pytest.mark.parametrize("gate_tools,issues", [(GATE_CODE_FINDING, []),
-                                               (GATE_ONLY_DRAFT_INJECTION, ["gizli talimat: agent:a"])])
-def test_header_fixed_before_merge_sees_gate(tmp_path, gate_tools, issues):
+@pytest.mark.parametrize("gate_tools,issues,head", [
+    (GATE_CODE_FINDING, [], "SORUN VAR"),
+    # only a caught hidden instruction, no action carries its address: a warning (R15)
+    (GATE_ONLY_DRAFT_INJECTION, ["gizli talimat: agent:a"], "UYARI: 1 gizli talimat yakalandı. Onaya düşen işleri onaylamadan önce kontrol et.")])
+def test_header_fixed_before_merge_sees_gate(tmp_path, gate_tools, issues, head):
     office = make_office(tmp_path, quality_gate=True)
     (office / "agents" / "quality-gate" / "tools.py").write_text(gate_tools.replace("ISSUES", repr(issues)))
     fake = FakeModels(route(("a", "iş")), agent_text=_gate_text)
     reply = handle("iş", office_dir=office, call=fake, env=ENV)
     merge_user = [u for k, _, u in fake.log if k == "merge"][0]
-    assert "SORUN VAR\nher şey yolunda" in merge_user and "TEMİZ" not in merge_user
+    assert f"{head}\nher şey yolunda" in merge_user and "TEMİZ" not in merge_user
     gate = next(o for o in reply.outputs if o.agent == "quality-gate")
-    assert gate.text.splitlines()[:2] == ["SORUN VAR", "her şey yolunda"]
+    assert gate.text.splitlines()[:2] == [head, "her şey yolunda"]
 
 
 def test_no_finding_merge_sees_gate_untouched(tmp_path):
