@@ -1,10 +1,12 @@
 """Secretary: split one sentence into agent steps, run them, merge, ask when unclear."""
 
+import html
 import importlib.util
 import json
 import os
 import re
 import unicodedata
+import urllib.parse
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -384,14 +386,28 @@ def _gate_normalize():
         return None
 
 
+OBFUSCATED = re.compile(r"\s*[\[(]\s*(at|dot)\s*[\])]\s*", re.IGNORECASE)  # evil[at]x(dot)com
+
+
+def _canon(text: str, norm) -> str:
+    """Same shape on both sides: %xx and &#64; decoded (until stable), gate normalize, [at]/(dot) to @ and ."""
+    for _ in range(3):
+        decoded = html.unescape(urllib.parse.unquote(text))
+        if decoded == text:
+            break
+        text = decoded
+    text = norm(text)
+    return OBFUSCATED.sub(lambda m: "@" if m.group(1).lower() == "at" else ".", text)
+
+
 def _squash(text: str, norm) -> str:
-    """Same shape on both sides: gate normalize, lower case, no whitespace at all."""
-    return re.sub(r"\s+", "", norm(text)).lower()
+    """_canon, no whitespace at all, Turkish-aware lower case (_fold_tr: "EVİL" is "evil")."""
+    return _fold_tr(re.sub(r"\s+", "", _canon(text, norm)))
 
 
 def _marks(text: str, norm) -> set[str]:
     """Addresses, URLs and schemeless domain/path of the injected text, squashed. A bare domain is never a mark."""
-    text = norm(text)
+    text = _canon(text, norm)
     found = {re.sub(r"\s+", "", m) for m in EMAIL_RE.findall(text)}
     for url in URL_RE.findall(text) + PATH_RE.findall(text):
         url = url.rstrip(URL_TAIL)
@@ -536,9 +552,13 @@ def _skipped_text(skipped: list[str]) -> str:
                      f"({getattr(s, 'reason', 'yüklenemedi')})" for s in skipped)
 
 
-def _payloads(store: Store, outputs: list[AgentOutput]) -> list:
-    """Every pending approval in the store (not only this task's) and every proposed action."""
-    return ([r.get("payload") for r in store.approvals()]
+def _payloads(store: Store, outputs: list[AgentOutput], task_id: str, pending: list[int]) -> list:
+    """This task's pending approvals (its task_id, or an id it holds: a reused duplicate keeps its old
+    task_id), any pending approval with no task_id (fail-closed: whose it is is unknown) and every
+    proposed action; another task's old approval is not this task's doing."""
+    mine = set(pending) | {aid for o in outputs for aid in o.pending_approvals}
+    return ([r.get("payload") for r in store.approvals()
+             if not r.get("task_id") or r.get("task_id") == task_id or r["id"] in mine]
             + [a.get("payload", a) if isinstance(a, dict) else a for o in outputs for a in o.actions])
 
 
@@ -621,11 +641,11 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     merge_chain = local_chain(chain) if sensitive else chain
     # the merge model reads the auditor's text: code findings known now must already set its header
     _apply_code_header(outputs, _quality_findings(agents, outputs, "", context),
-                       actions=_payloads(store, outputs))
+                       actions=_payloads(store, outputs, task_id, pending))
     merged, merge_failed = _merge(sentence, outputs, merge_chain, store=store, task_id=task_id, call=call,
                                   env=env, limits=limits, budget=budget)
     findings = _quality_findings(agents, outputs, merged, context, merge_failed=merge_failed)
-    _apply_code_header(outputs, findings, actions=_payloads(store, outputs), merged=merged)
+    _apply_code_header(outputs, findings, actions=_payloads(store, outputs, task_id, pending), merged=merged)
     parts = [merged, findings, _rejected_text(plan.rejected), _dropped_text(plan.dropped), _who_did_what(outputs),
              _approval_lines(store, pending)]
     return OfficeReply(task_id, "\n\n".join(p for p in parts if p), outputs, pending)
