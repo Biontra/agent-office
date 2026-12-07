@@ -24,10 +24,13 @@ def _has_sensitive(reply, office_dir: Path) -> bool:
         return False
     try:
         office = load_office(office_dir / "office.yaml")
-        agents = load_agents(office_dir / office.get("agents_dir", "agents"))
+        skipped: list[str] = []  # a bad folder is left out and logged, it does not hide every answer
+        agents = load_agents(office_dir / office.get("agents_dir", "agents"), skipped=skipped)
     except Exception:
         return True  # cannot tell: keep the text in the panel
-    return any(getattr(agents.get(o.agent), "sensitive", False) for o in outputs)
+    # fail closed: an agent that is unknown now (its folder was skipped or removed after it ran) counts
+    # as sensitive, its text stays in the panel
+    return any(o.agent not in agents or agents[o.agent].sensitive is not False for o in outputs)
 
 
 def build_server(office_dir: Path, handler=handle) -> FastMCP:

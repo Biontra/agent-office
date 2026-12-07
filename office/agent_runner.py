@@ -4,7 +4,7 @@ import importlib.util
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from office.config import AgentSpec
+from office.config import AgentSpec, step_labels
 from office.guard import requires_approval, wrap_untrusted
 from office.models import NoModelAvailable, complete, is_local
 from office.skills import load_skills, skills_for
@@ -57,8 +57,12 @@ def run_agent(spec: AgentSpec, task: str, context: dict, *, store: Store, task_i
     tools = load_tools(spec)
     sources: dict[str, str] = {}
     all_local = all(is_local(m) for m in spec.chain)
+    # labels come from the whole plan first, then sensitive steps are hidden: hiding one never renames another
+    whole = context.get("previous") or []
+    previous = [{**p, "label": label} for p, label in zip(whole, step_labels(whole))]
     if not all_local:  # sensitive outputs are invisible to this agent, in prompt and in code
-        context = {**context, "previous": [p for p in context.get("previous") or [] if p.get("sensitive") is not True]}
+        previous = [p for p in previous if p.get("sensitive") is not True]
+    context = {**context, "previous": previous}
     preferences = [p["text"] for p in store.preferences_for(spec.name)]
     if tools is not None and hasattr(tools, "gather"):
         try:
@@ -73,11 +77,12 @@ def run_agent(spec: AgentSpec, task: str, context: dict, *, store: Store, task_i
 
     out.sources = dict(sources)
     if sources.get("_skip_model") == "1":  # e.g. a trigger run that only re-indexes
-        out.text = sources.get("dizin", "")
+        out.text = sources.get("_metin", sources.get("dizin", ""))
         return out
     shown = dict(sources)
-    for prev in context.get("previous") or []:
-        shown.setdefault(f"agent:{prev['agent']}", prev.get("text", ""))
+    previous = context.get("previous") or []
+    for label, prev in zip(step_labels(previous), previous):  # each run under its own label
+        shown.setdefault(f"agent:{label}", prev.get("text", ""))
     blocks = "\n\n".join(wrap_untrusted(name, text) for name, text in shown.items())
     user = f"Görev: {task}" + (f"\n\nKaynaklar:\n{blocks}" if blocks else "")
     messages = [{"role": "system", "content": _system_prompt(spec, preferences, chosen)}, {"role": "user", "content": user}]

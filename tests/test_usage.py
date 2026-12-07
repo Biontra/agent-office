@@ -45,3 +45,13 @@ def test_provider_calls_today(store):
     store.log_trace("t3", "a", "ollama/qwen3:4b", 1, 1, 0.1, 0.0, "ok")
     assert provider_calls_today(store) == {"groq": 2, "ollama": 1}
     assert provider_calls_today(store, date(2001, 1, 1)) == {}
+
+
+def test_token_value_parsing():
+    from office.usage import token_value
+    assert token_value(12) == 12
+    assert token_value("1.234.567") == 1234567
+    assert token_value("1234567") == 1234567
+    assert token_value("1.23.4") is None and token_value("abc") is None
+    assert token_value(None) is None and token_value(True) is None and token_value(1.5) is None
+    assert token_value("1,234") is None and token_value("-5") is None

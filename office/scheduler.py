@@ -222,7 +222,8 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
          notifier=notify, env=os.environ) -> list[Run]:
     office_dir = Path(office_dir)
     office = load_office(office_dir / "office.yaml")
-    specs = load_agents(office_dir / office.get("agents_dir", "agents"))
+    skipped: list[str] = []  # a folder breaking the name rule is left out and logged, the rest still runs
+    specs = load_agents(office_dir / office.get("agents_dir", "agents"), skipped=skipped)
     runs: list[Run] = []
 
     def fail(owner: str, exc: Exception) -> None:

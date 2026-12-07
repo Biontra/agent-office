@@ -1,15 +1,20 @@
 """Model layer: key-aware fallback chain over LiteLLM, budget cap, trace."""
 
+import logging
 import os
+import re
 import time
 from contextlib import nullcontext
 from dataclasses import dataclass
+from urllib.parse import unquote
 
 import litellm
 
 from office.heavy import HEAVY_LOCK
 from office.store import Store
 from office.usage import provider_calls_month, provider_calls_today
+
+log = logging.getLogger(__name__)
 
 PROVIDER_KEYS = {
     "gemini": ("GEMINI_API_KEY",),
@@ -115,6 +120,57 @@ def _quota_spent(model: str, limits: dict | None, today: dict[str, int], month: 
     return isinstance(monthly, int) and month.get(provider, 0) >= monthly
 
 
+_SECRET_NAME = re.compile(r"(?i)key|token|secret|password|passwd|pwd|auth|credential|signature")
+# Name is matched as one word run, then checked in Python: keeps the regex linear on long inputs.
+_FIELD_NAME = re.compile(r"(?<![\w-])([\w-]+)([\"']?\s*[=:]\s*)")
+_FIELD_VALUE = re.compile(r"\"[^\"]*\"?|'[^']*'?|[^\s&\"'}]+")
+_SCAN_LIMIT = 4096  # only the head can reach the 200-char log line
+
+
+def _decode_detail(text: str) -> str:
+    try:
+        text = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), text)
+    except Exception:
+        pass
+    try:
+        text = unquote(text, errors="strict")
+    except Exception:
+        pass
+    return text
+
+
+def _mask_fields(text: str) -> str:
+    out, pos = [], 0
+    while (field := _FIELD_NAME.search(text, pos)) is not None:
+        end = field.end()
+        value = _FIELD_VALUE.match(text, end) if _SECRET_NAME.search(field.group(1)) else None
+        if value is None:
+            out.append(text[pos:end])
+        else:
+            quote = value.group(0)[0] if value.group(0)[0] in ("\"", "'") else ""
+            out.append(text[pos:end] + quote + "***" + quote)
+            end = value.end()
+        pos = end
+    return "".join(out) + text[pos:]
+
+
+def _error_detail(exc: Exception, limit: int = 200) -> str:
+    # Decode, redact, then cut the whole line (type name included) so nothing leaks past the limit.
+    try:
+        text = str(exc)
+    except Exception:
+        return f"{type(exc).__name__}: <mesaj okunamadı>"[:limit]
+    message = _decode_detail(text[:_SCAN_LIMIT])
+    message = re.sub(
+        r"(?i)(\bauthorization[\"']?\s*[:=]\s*[\"']?)[^\r\n\"',;}\]]+",
+        r"\1***", message,
+    )
+    message = _mask_fields(message)
+    message = re.sub(r"(?i)(\bbearer\s+)[^\s\"',;}\]]+", r"\1***", message)
+    message = re.sub(r"(?:sk-|gsk_|AIza)[A-Za-z0-9_./+=-]*", "***", message)
+    return f"{type(exc).__name__}: {message}"[:limit]
+
+
 def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: str, agent: str,
              call=None, env=None, limits: dict | None = None, budget: float | None = None) -> ModelResult:
     call = call or litellm.completion
@@ -141,8 +197,9 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
             with HEAVY_LOCK if is_local(model) else nullcontext():  # local model and Whisper never overlap
                 resp = call(model=model, messages=messages, timeout=CALL_TIMEOUT_S, **_call_kwargs(model, env))
             text, tin, tout = _parse(resp)
-        except Exception:
+        except Exception as exc:
             store.log_trace(task_id, agent, model, 0, 0, time.monotonic() - start, 0.0, "error")
+            log.warning("model call failed: %s -> %s", model, _error_detail(exc))
             errors.append(model)
             continue
         seconds = time.monotonic() - start

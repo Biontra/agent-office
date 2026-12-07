@@ -48,7 +48,7 @@ def test_heavy_lock_is_a_lock():
 def test_gather_finds_page_via_mcp(mod, monkeypatch):
     monkeypatch.setattr(mod, "call_tool", lambda *a, **k: "[FILE] FENS111_Lecture_3.txt\n[FILE] MATH101_Week_5.txt\n[DIR] x")
     src = mod.gather("Newton üçüncü yasa nedir?", {"preferences": []})
-    assert src["mcp"] == "filesystem"
+    assert "mcp" not in src  # a bare "mcp: filesystem" line made the model answer "MCP kapalı"
     assert "FENS111_Lecture_3.txt s.3" in src["sayfalar"]
     assert json.loads(src["hits_json"])[0]["page"] == 3
 
@@ -89,3 +89,14 @@ def test_trigger_run_skips_model(spec, store, mod, monkeypatch):
     out = run_agent(spec, "yeni dosya", {"trigger": "new_file:x"}, store=store, task_id="t", call=boom)
     assert out.text.endswith("yeni sayfa") and out.text.split()[0].isdigit() and int(out.text.split()[0]) > 0
     assert out.errors == []
+
+
+def test_files_are_listed_once_with_their_pages(mod, monkeypatch):
+    # "fizik için hangi dosyalar var" answered "FENS111_Lecture_3.txt (s.1)" and "(s.3)" as two files
+    monkeypatch.setattr(mod, "call_tool", lambda *a, **k: "[FILE] FENS111_Lecture_3.txt\n[FILE] MATH101_Week_5.txt")
+    src = mod.gather("Newton yasaları kuvvet", {"preferences": []})
+    pages = {h["page"] for h in json.loads(src["hits_json"]) if h["file"] == "FENS111_Lecture_3.txt"}
+    assert len(pages) > 1  # the case only matters when one file has several hit pages
+    lines = src["dosyalar"].splitlines()
+    assert sum(ln.startswith("FENS111_Lecture_3.txt") for ln in lines) == 1
+    assert lines[0] == "FENS111_Lecture_3.txt: " + ", ".join(f"s.{p}" for p in sorted(pages))

@@ -52,7 +52,7 @@ def fake_run(stderr=STDERR, whisper_json=None, ffmpeg_rc=0):
 
 
 def test_card_values(spec):
-    assert spec.model == "groq/llama-3.3-70b-versatile"
+    assert spec.model == "groq/openai/gpt-oss-20b"
     assert spec.fallback == ["gemini/gemini-flash-lite-latest", "ollama/qwen3:4b"]
     assert spec.needs_approval == ["video_cut"]
     assert spec.triggers == ["event: new_file:${VIDEO_DIR}"]

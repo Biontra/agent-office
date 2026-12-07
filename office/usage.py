@@ -1,6 +1,7 @@
 """usage: usage counters only (numbers, never message text) for the AI providers."""
 
 import json
+import re
 from datetime import date, datetime
 from pathlib import Path
 
@@ -43,8 +44,35 @@ def _lines(path: Path):
         return
 
 
+_TR_INT = re.compile(r"\d+|\d{1,3}(?:\.\d{3})+")
+
+
+def token_value(value) -> int | None:
+    """A token count as int; Turkish thousands text ("1.234.567") is read, anything else is None."""
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value >= 0 else None
+    if isinstance(value, str) and _TR_INT.fullmatch(value.strip()):
+        return int(value.strip().replace(".", ""))
+    return None
+
+
 def _num(value) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+    parsed = token_value(value)
+    return parsed if parsed is not None else 0
+
+
+def grand_total_line(usage: dict[str, dict]) -> str | None:
+    """'Genel toplam: N' over providers with token fields; any unreadable field marks it missing
+    instead of writing a wrong sum. None when no provider has token records."""
+    rows = [v for v in usage.values() if "input_tokens" in v or "output_tokens" in v]
+    if not rows:
+        return None
+    values = [token_value(v.get(k)) for v in rows for k in ("input_tokens", "output_tokens")]
+    if any(x is None for x in values):
+        return "Genel toplam: eksik (okunamayan alan var)"
+    return f"Genel toplam: {sum(values):,}".replace(",", ".")
 
 
 def _changed_since(root: Path, since: date) -> list[Path]:

@@ -95,7 +95,9 @@ def test_demo_sentence_chain(office):
     fake = DemoModels(route("week-tracker", "project-watch", "planner", "inbox"))
     reply = handle(DEMO, office_dir=office, call=fake, env=ENV)
     assert [o.agent for o in reply.outputs] == ORDER
-    assert fake.ran == ORDER
+    # inbox is sensitive, so the gate is code-only there and calls no model
+    assert fake.ran == ORDER[:-1]
+    assert reply.outputs[-1].text.startswith(("TEMİZ", "SORUN VAR"))
     store = Store(office / "memory" / "office.db")
     rows = store.approvals()  # pending only
     covered = store.approvals("covered")

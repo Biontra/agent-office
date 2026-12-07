@@ -281,3 +281,30 @@ def test_non_kaan_callers_skip_handoff(office):
     assert "physics" not in models.kinds()
     assert store.active_session() is not None  # not suspended
     assert reply.text
+
+
+def test_plain_physics_sentences_open_the_partner():
+    # Kaan says it in his own words, not a fixed phrase.
+    assert wants_handoff("Fizik çalışalım")
+    assert wants_handoff("FENS111 warm-up sorusunu benimle tartış")
+    assert wants_handoff("Warmup kağıdındaki soruya bakalım")
+    assert not wants_handoff("Remzi'ye mail at")
+
+
+def test_plain_physics_sentence_reaches_partner(office):
+    models = Models([turn("Bu fikre nereden vardın?")])
+    reply = run(office, "Fizik çalışalım: sürtünme yoksa cisim durmaz bence", models)
+    assert models.kinds() == ["physics"]
+    assert reply.text == "Bu fikre nereden vardın?"
+
+
+def test_fresh_off_topic_physics_sentence_leaves_no_parked_session(office):
+    # "fizik dersim ne zaman" is a calendar question: partner declines, normal path runs,
+    # and no half-born session is left to be resumed later with the wrong topic.
+    models = Models([turn("", hamle="konu_disi")])
+    reply = run(office, "fizik dersim ne zaman", models)
+    store = sessions(office)
+    assert store.active_session() is None
+    assert store.suspended_session("physics-partner") is None
+    assert models.kinds()[:2] == ["physics", "plan"]
+    assert [o.agent for o in reply.outputs][0] == "project-watch"
