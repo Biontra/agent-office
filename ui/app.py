@@ -10,7 +10,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse
+from urllib.parse import urlsplit
 
 from office.agent_runner import run_agent
 from office.config import load_agents, load_office
@@ -48,7 +49,62 @@ def approval_summary(row: dict) -> str:
     return _clip(json.dumps(p, ensure_ascii=False))
 
 
-def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = True) -> FastAPI:
+LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
+MUTATING = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _host_name(hostport: str) -> str:
+    """Host başlığından adı çıkarır; biçim bozuksa "" döner (hiçbir listede yok)."""
+    hostport = hostport.strip().lower()
+    if hostport.startswith("["):
+        name, sep, rest = hostport.partition("]")
+        if not sep:
+            return ""
+        name, port = name + "]", rest
+        if port and not (port.startswith(":") and port[1:].isdigit() and port[1:].isascii()):
+            return ""
+        return name
+    name, sep, port = hostport.partition(":")
+    if sep and not (port.isdigit() and port.isascii()):
+        return ""
+    return name
+
+
+def allowed_hosts_from_env(env=os.environ) -> frozenset:
+    extra = {h.strip().lower() for h in env.get("OFFICE_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    return LOCAL_HOSTS | extra
+
+
+def origin_problem(method: str, headers, allowed: frozenset) -> str | None:
+    """Değiştiren istek başka kökenden geliyorsa nedenini döner; temizse None."""
+    host = headers.get("host", "")
+    if _host_name(host) not in allowed:  # her istekte: DNS rebinding ile okumayı da kapatır
+        return "Host"
+    if method.upper() not in MUTATING:
+        return None
+    if headers.get("sec-fetch-site", "").lower() == "cross-site":
+        return "Sec-Fetch-Site"
+    source = headers.get("origin")
+    label = "Origin"
+    if source is None and headers.get("referer"):
+        source, label = headers["referer"], "Referer"
+    if source is not None:
+        parts = urlsplit(source.strip())
+        # köken, panelin kendi adresiyle (şema + host + port) birebir aynı olmalı
+        if parts.scheme != "http" or parts.netloc.lower() != host.strip().lower():
+            return label
+    length = (headers.get("content-length") or "0").strip()
+    if not (length.isascii() and length.isdigit()):
+        return "Content-Length"  # sayı değil: 500 yerine 403, handler çalışmaz
+    has_body = int(length) > 0 or "transfer-encoding" in headers
+    ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if has_body and ctype != "application/json":
+        return "Content-Type"
+    return None
+
+
+def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = True,
+               allowed_hosts=None) -> FastAPI:
     office_dir = Path(office_dir)
     if load_env:
         load_dotenv(office_dir / ".env")
@@ -66,6 +122,16 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             thread.stop()
 
     app = FastAPI(title="agent-office", lifespan=lifespan)
+    allowed = (frozenset(h.lower() for h in allowed_hosts) if allowed_hosts is not None
+               else allowed_hosts_from_env())
+
+    @app.middleware("http")
+    async def origin_guard(request, call_next):
+        problem = origin_problem(request.method, request.headers, allowed)
+        if problem:
+            return JSONResponse({"detail": f"İzin yok: istek panelin kendi adresinden gelmiyor ({problem})."},
+                                status_code=403)
+        return await call_next(request)
 
     @app.get("/", response_class=HTMLResponse)
     def index():

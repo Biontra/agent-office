@@ -11,7 +11,7 @@ from ui.app import create_app
 
 
 def client_for(office, handler):
-    return TestClient(create_app(office_dir=office, handler=handler, load_env=False))
+    return TestClient(create_app(office_dir=office, handler=handler, load_env=False), base_url="http://127.0.0.1:8765")
 
 
 def test_post_task_returns_reply(tmp_path):

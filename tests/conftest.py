@@ -18,3 +18,4 @@ def fake_response(text, tokens_in=10, tokens_out=5):
 @pytest.fixture(autouse=True)
 def no_scheduler_thread(monkeypatch):
     monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.setenv("OFFICE_ALLOWED_HOSTS", "testserver")
