@@ -33,6 +33,7 @@ r4 bölümündeki üç kalan açık (ad çakışması, 2. adımın modele gitmem
 
 ## Neredeyiz
 Testler: 579 geçti. Hiçbir şey commit edilmedi (gece kuralı). Değişiklikler ağaçta duruyor.
+Not (7 Ara gündüz): bu değişiklikler sonradan commit edildi (7978cfb, 2f365ac, 7bcc311); çalışma ağacı temiz.
 
 ## Kaan'ın kararını bekleyenler
 1. Yankı bastırma: bastırmayı bırakıp uyarıyı "alıntı olabilir" etiketiyle göstermek (öneri) mi, yoksa 4. tur mu?
