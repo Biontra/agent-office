@@ -128,7 +128,7 @@ def test_agents_lists_trigger_state(tmp_path, monkeypatch):
     (office / "agents" / "a" / "agent.yaml").write_text(
         "role: r\nmodel: groq/a\ntriggers:\n  - \"cron: 0 9 * * *\"\n  - \"event: new_file:${NOPE_DIR}\"\n")
     monkeypatch.delenv("NOPE_DIR", raising=False)
-    rows = client_for(office, lambda s, **k: None).get("/agents").json()
+    rows = client_for(office, lambda s, **k: None).get("/agents").json()["agents"]  # r7: skipped folders sit beside it
     trig = [r for r in rows if r["name"] == "a"][0]["triggers"]
     assert trig[0] == {"raw": "cron: 0 9 * * *", "enabled": True, "reason": ""}
     assert trig[1]["enabled"] is False and trig[1]["reason"] == "NOPE_DIR yok"

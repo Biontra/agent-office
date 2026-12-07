@@ -35,7 +35,7 @@
 <table><thead><tr><th>Zaman</th><th>Ajan</th><th>Mesaj</th></tr></thead><tbody id="notes"></tbody></table>
 
 <h2>Ajanlar</h2>
-<table><thead><tr><th>Ajan</th><th>Model</th><th>Tetik</th><th></th></tr></thead><tbody id="agents"></tbody></table>
+<table><thead><tr><th>Ajan</th><th>Model</th><th>Tetik</th><th></th></tr></thead><tbody id="agents"></tbody></table><div id="agents-skipped"></div>
 
 <h2>Trace <span id="trace-for" class="muted"></span></h2>
 <table><thead><tr><th>Ajan</th><th>Model</th><th>Token (giriş/çıkış)</th><th>Saniye</th><th>$</th><th>Durum</th></tr></thead><tbody id="trace"></tbody></table>
@@ -59,7 +59,9 @@ async function loadTrace(taskId) {
   $("trace").innerHTML = rows.map((t) => `<tr><td>${esc(t.agent)}</td><td>${esc(t.model)}</td><td>${t.tokens_in}/${t.tokens_out}</td><td>${t.seconds.toFixed(2)}</td><td>${t.cost_usd.toFixed(5)}</td><td>${esc(t.status)}</td></tr>`).join("");
 }
 async function loadAgents() {
-  const rows = await api("/agents");
+  const data = await api("/agents");
+  const rows = data.agents;
+  $("agents-skipped").innerHTML = data.skipped.map((k) => `<div class="muted">atlanan klasör: ${esc(k.folder)} - ${esc(k.reason)}</div>`).join("");
   $("agents").innerHTML = rows.map((a) => `<tr><td>${esc(a.name)}</td><td>${esc(a.model)}</td><td>${a.triggers.map((t) => t.enabled ? esc(t.raw) + (t.reason ? ` <span class="muted">(${esc(t.reason)})</span>` : "") : `<span class="muted">${esc(t.raw)} - kapalı: ${esc(t.reason)}</span>`).join("<br>")}</td><td><button data-run="${esc(a.name)}">Şimdi çalıştır</button></td></tr>`).join("");
 }
 async function loadPrefs() {

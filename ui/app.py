@@ -126,13 +126,21 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             t = parse_trigger(raw, os.environ)
             return {"raw": raw, "enabled": t.enabled, "reason": t.reason}
 
-        return [{"name": s.name, "role": s.role, "model": s.model, "triggers": [trig(r) for r in s.triggers]}
-                for s in load_agents(agents_dir).values()]
+        skipped: list[str] = []  # a broken folder is listed apart, it does not take the whole list down
+        specs = load_agents(agents_dir, skipped=skipped)
+        return {"agents": [{"name": s.name, "role": s.role, "model": s.model,
+                            "triggers": [trig(r) for r in s.triggers]} for s in specs.values()],
+                "skipped": [{"folder": getattr(k, "folder", str(k)), "reason": getattr(k, "reason", "yüklenemedi")}
+                            for k in skipped]}
 
     @app.post("/triggers/{agent}/run")
     def run_trigger(agent: str):
-        specs = load_agents(agents_dir)
+        skipped: list[str] = []
+        specs = load_agents(agents_dir, skipped=skipped)
         if agent not in specs:
+            left = next((k for k in skipped if getattr(k, "folder", None) == agent), None)
+            if left is not None:
+                raise HTTPException(409, f"Bu ajan klasörü atlandı: {getattr(left, 'reason', 'yüklenemedi')}")
             raise HTTPException(404, "Böyle bir ajan yok")
         task_id = uuid.uuid4().hex[:12]
         context = {"previous": [], "year": date.today().year, "trigger": True,
