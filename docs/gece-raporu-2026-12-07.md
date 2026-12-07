@@ -53,3 +53,31 @@ Testler: 579 geçti. Hiçbir şey commit edilmedi (gece kuralı). Değişiklikle
 ## Nasıl çalıştık
 Lider kod yazmadı; işi ajanlara verdi. Yazan ile kontrol eden hep farklı ajan. Kural: "bitti" demek için bağımsız kontrolcü çalıştırıp geçirmeli. Durum sözcükleri: Doğrulandı / Yapıldı-doğrulanmadı / Kaldı.
 Aileler: Yazan: Sonnet (r1-r2), Opus (r3-r4) · Kontrol: Opus şüpheci · İkinci göz: Gemini 4 Hydrogen (Medium) şüpheci · Uzman: Mythos (Kaan ayrı sohbette) · r3-r4'te yazan ve kontrol aynı aile, çeşitlilik Gemini'den. Haiku notları yazdı; Codex limitte olduğu için kullanılamadı.
+
+## r6-r9
+Ayrıntı commit mesajında (git log'da tur adıyla işaretli bir kayıt bulunamadı).
+
+## Zamanlayıcı sağlamlığı (r10-r12, office/scheduler.py)
+Durum: Doğrulandı (7 Ara).
+- r10: ayar okunamazsa zamanlayıcı çökmüyor, hata bir kez loglanıyor.
+- r11: bozuk tetikler panel ve telefonda bir kez uyarılıyor. Opus kontrolcü KALDI dedi: store hatası her turda loglanıyordu, ajan tetiği kind=? ile sessiz kalıyordu, 1-5 aralığı desteklenmiyordu, telefon hatasında panelde çift satır vardı.
+- r12: hepsi kapandı. Panel ve telefon ayrı adım; cron A-B ve A-B/S; tanınmayan ajan tetiği ve eksik değişken uyarısı; thread logu tekrar etmiyor; brifing uyarısı tek anahtar.
+Doğrulama:
+- Opus kontrolcü (şüpheci) GEÇTİ, 9/9 ölçüt. 907 test geçti.
+- r11 kodunda yeni testlerden 14'ü kırıldı (düzeltme gerçek). 10 mutasyondan 9'u yakalandı.
+- Gerçek ayarla 12 ajan, uyarı yok.
+- Gemini (Gemini 4 Hydrogen Medium, şüpheci) 6 iddia getirdi, Sonnet çalıştırarak sınadı: G5 yanlış, G6 küçük, G2 ve G3 r11'den kalma, G4 doğru ama r11'de de aynı.
+Kalan açıklar:
+- Değişkeni eksik new_file tetiği sessiz (before_event uyarı veriyor, tutarsız).
+- Gün alanında */N haftanın günüyle birlikte "biri tutarsa" sayılıyor.
+- Cron sayıları int() ile okunduğu için 1_0 ve +5 kabul ediliyor; 5/2 reddediliyor.
+- Store(yeni yol) açılamazsa hata notu eski db'ye yazılıyor.
+- Önceki turlardan: secretary.py ve mcp_server.py alanları kontrolsüz okuyor; name: null mesajı; ajan döngüsünde parse_trigger try dışında; başlık/toplam/saat parçası ve "Asistan," yankı parçası durduruldu; models.py _error_detail logu.
+
+## Zamanlayıcı r13 (office/scheduler.py)
+Durum: Doğrulandı (7 Ara).
+- r13: panel adımı hata verse de telefon aynı turda deneniyor; başarılı adım tekrarlanmıyor.
+Doğrulama:
+- Opus kontrolcü (şüpheci) GEÇTİ 9/9, 912 test geçti, yeni 5 testin 4'ü eski kodda kırıldı, 4096 hata/başarı dizisinde sapma 0.
+- Gemini (Hydrogen Medium, şüpheci) okuyarak kusur bulmadı.
+Açık: panel hata yerine asılı kalırsa telefon yine bekler.
