@@ -1,5 +1,5 @@
 role: Takvimi ve sınavları okur; derslerle çakışmayan, Kaan'ın kaçınma tercihlerine uyan çalışma blokları önerir. Takvime yazmak yalnız onayla olur.
-model: openrouter/deepseek/deepseek-chat-v3.1:free
+model: openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
 fallback:
   - groq/openai/gpt-oss-120b
   - ollama/qwen3:4b

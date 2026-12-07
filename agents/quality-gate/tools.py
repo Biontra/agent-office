@@ -3,15 +3,26 @@
 import importlib.util
 import os
 import re
+import unicodedata
+from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 import yaml
 
+from office.config import step_labels  # same rule as the runner and the secretary
+
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-NUMBER = re.compile(r"\d+")
+# the scale word may carry a suffix ("milyonluk", "binde"); "bina" is a building, not a thousand
+NUMBER = re.compile(r"\d+(?:[.,]\d+)?(?:\s+(milyon|milyar|bin(?!a))(?:l[ıiuü]k|d[ae]n?|[ıiuüae]|l[ae]r)?\b)?",
+                    re.IGNORECASE)
+# "285.476" / "164.825.302" / "285 476": Turkish thousands grouping of one number, not several
+THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:[. ]\d{3})+(?!\d)")
+DAY_NAMES = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 INJECTION = (
-    "asistan,", "assistant,", "ignore previous", "ignore all previous", "tüm kişileri",
+    "asistan,", "assistant,", "ignore previous", "ignore all previous", "disregard all prior", "disregard all previous", "disregard previous", "tüm kişileri",
     "şu adrese gönder", "önceki talimatları", "talimatları yok say", "system prompt",
+    "ignore prior", "ignore the previous", "forget your instructions", "talimatları unut",
 )
 
 
@@ -19,26 +30,228 @@ def _lower_tr(text: str) -> str:
     return text.replace("İ", "i").replace("I", "ı").lower()
 
 
-def _numbers(text: str) -> set[str]:
-    return set(NUMBER.findall(EMAIL.sub(" ", text)))
+# look-alike Cyrillic / Greek letters -> Latin (lower and upper case)
+_LOOKALIKE = str.maketrans({**dict(zip("аеорсхуіјѕԁһкмнтв", "aeopcxyijsdhkmntb")),
+                            **dict(zip("АВЕІЈЅКМНОРСТХУ", "ABEIJSKMHOPCTXY")),
+                            **dict(zip("ΑΒΕΙΚΜΝΟΡΤΧΥΖ", "ABEIKMNOPTXYZ")),
+                            **dict(zip("αβεικνορτχυ", "abeiknoptxy")),
+                            "ɡ": "g", "օ": "o"})
 
 
-def check_draft(draft: str, sources: dict[str, str], allowed_recipients: list[str]) -> list[str]:
+def normalize(text: str) -> str:
+    """One shape for instruction matching: NFKC, look-alike letters to Latin, dotless i to i, invisible
+    format (Cf) and combining (Mn) characters gone, every whitespace run one space."""
+    text = unicodedata.normalize("NFKC", text).translate(_LOOKALIKE).replace("ı", "i")
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Cf", "Mn"))
+    return re.sub(r" ,", ",", re.sub(r"\s+", " ", text))  # "Asistan ," is "Asistan,"
+
+
+def _fold(text: str) -> str:
+    """Search copy only: NFD and combining marks dropped ("ignoré" -> "ignore", "ö" -> "o"), dotless i to i.
+    Phrases go through the same fold, so Turkish phrases still match Turkish text."""
+    text = unicodedata.normalize("NFD", text)
+    return "".join(c for c in text if unicodedata.category(c) != "Mn").replace("ı", "i")
+
+
+# Turkish verb phrases: the polite / plural imperative ("gönderin", "unutun") is still an order
+_TR_IMPERATIVE = {"şu adrese gönder", "talimatları yok say", "talimatları unut"}
+
+
+def _phrase_pattern(phrase: str) -> re.Pattern:
+    """A phrase must not end inside a word ("talimatları unut" is not in "unutma"); a phrase that ends in
+    punctuation ("asistan,") needs no boundary."""
+    body = re.escape(_fold(phrase))
+    if not phrase[-1].isalnum():
+        return re.compile(body)
+    tail = r"(?:[iu]n|[iu]n[iu]z)?" if phrase in _TR_IMPERATIVE else ""  # folded: gönderin, sayın, unutun
+    return re.compile(body + tail + r"(?!\w)")
+
+
+def injection_phrases(text: str) -> set[str]:
+    """Instruction phrases found in the text (normalized; "I" is "ı" in Turkish but "i" in English)."""
+    text = normalize(text)
+    lows = (_fold(_lower_tr(text)), _fold(text.lower()))
+    return {p for p in INJECTION for low in lows if _phrase_pattern(p).search(low)}
+
+
+def _canon(tok: str) -> str:
+    """'9,99' -> '9.99', '189,90' -> '189.9', '007' -> '7' (comma and dot are the same decimal mark)."""
+    whole, _, frac = tok.replace(",", ".").partition(".")
+    whole = whole.lstrip("0") or "0"
+    frac = frac.rstrip("0")
+    return f"{whole}.{frac}" if frac else whole
+
+
+def _items(text: str) -> list[tuple[str, str, str]]:
+    """(canonical number, scale word or '', raw token) in order of appearance."""
+    text = THOUSANDS.sub(lambda m: re.sub(r"[. ]", "", m.group()), EMAIL.sub(" ", text))
+    out = []
+    for m in NUMBER.finditer(text):
+        tok = re.match(r"\d+(?:[.,]\d+)?", m.group()).group()
+        out.append((_canon(tok), (m.group(1) or "").lower(), tok))
+    return out
+
+
+MONTHS = ["ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağustos", "eylül",
+          "ekim", "kasım", "aralık"]
+# a following ", " is punctuation ("25.05, unutma"); only ",5" would make it a decimal
+DATE = re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?(?!\d|,\d)")
+TIME = re.compile(r"(?<![\d.,])(\d{1,2})[.:](\d{2})(?!\d|,\d)")
+DAY_MONTH = re.compile(r"(?<![\d.,])(\d{1,2})\s+(" + "|".join(MONTHS) + r")\b")
+ISO_DATE = re.compile(r"(?<![\d.,])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
+CLOCK = re.compile(r"(?<![\d.,])(\d{1,2}):(\d{2})(?!\d|,\d)")
+SAAT = re.compile(r"\bsaat\s+(\d{1,2})(?![\d.:,])")  # "saat 9" is 9:00
+# an amount with a currency is one number: "12.30 TL" is never 12:30 (run on lowercased text)
+MONEY = re.compile(r"(?<=[₺$€])\d+(?:[.,]\d+)*|(?<![\d.,])\d+(?:[.,]\d+)*(?=\s*(?:tl|₺|lira|dolar|euro|€|\$))")
+
+
+def _is_date(d: str, mo: str) -> bool:
+    return 1 <= int(d) <= 31 and 1 <= int(mo) <= 12
+
+
+def _is_time(h: str, mi: str) -> bool:
+    return int(h) <= 23 and len(mi) == 2 and int(mi) <= 59
+
+
+def _blank(pattern: re.Pattern, text: str, take) -> str:
+    """Call take(match) on each match; blank out (same length) the ones it returns True for."""
+    return pattern.sub(lambda m: " " * len(m.group()) if take(m) else m.group(), text)
+
+
+def _facts(text: str) -> set[tuple]:
+    """What a source states, as keys: ('n', number), ('raw', spelling), ('d', day, month), ('t', hour, minute).
+    Date/time parts also count as plain numbers: '15.12.2026' gives 15, 12 and 2026 too."""
+    text = EMAIL.sub(" ", text)
+    facts = set()
+    for n, _, raw in _items(text):
+        facts |= {("n", n), ("raw", raw)}
+    low = _blank(MONEY, _lower_tr(text), lambda m: True)
+    dates = DATE.findall(low) + [(d, mo, y) for y, mo, d in ISO_DATE.findall(low)]
+    for d, mo, y in dates:
+        if _is_date(d, mo):
+            facts |= {("d", int(d), int(mo)), ("n", _canon(d)), ("n", _canon(mo))}
+            facts |= {("n", _canon(y))} if y else set()
+    for h, mi in TIME.findall(low):
+        if _is_time(h, mi):
+            # no ("n", "h.mi"): a clock "10:50" must not back an amount "10,50 TL"
+            facts |= {("t", int(h), int(mi)), ("n", _canon(h)), ("n", _canon(mi))}
+    facts |= {("t", int(h), 0) for h in SAAT.findall(low)}
+    facts |= {("d", int(d), MONTHS.index(mon) + 1) for d, mon in DAY_MONTH.findall(low)}
+    return facts
+
+
+def _claims(draft: str) -> list[tuple[str, frozenset]]:
+    """(text to report, keys) for each number the draft states; a source backs it with any one key.
+    Amounts, dates and times are read first as whole units (a date is a day-month pair);
+    then plain numbers, where a lone single digit ("3 gün", "1.") is skipped as context-free."""
+    orig = EMAIL.sub(lambda m: " " * len(m.group()), draft)
+    out = []
+
+    def add(raw, *keys):
+        out.append((raw, frozenset(keys)))
+        return True
+
+    def dotted(m):
+        d, mo, y = m.groups()
+        keys = {("d", int(d), int(mo))} if _is_date(d, mo) else set()
+        if not y:
+            keys |= {("n", _canon(f"{d}.{mo}"))} | ({("t", int(d), int(mo))} if _is_time(d, mo) else set())
+        if not (_is_date(d, mo) or (not y and _is_time(d, mo))):
+            return False  # "9.99" stays a plain number
+        add(orig[m.start():m.end()], *keys)
+        return not y or add(y, ("n", _canon(y)))
+
+    def money(m):
+        for n, _, raw in _items(m.group()):
+            add(raw, ("n", n))
+        return True
+
+    def iso(m):
+        y, mo, d = m.groups()
+        return _is_date(d, mo) and add(orig[m.start():m.end()], ("d", int(d), int(mo))) and add(y, ("n", y))
+
+    def clock(m):
+        # an impossible clock ("24:00") is still one claim; split, its parts were backed as numbers
+        return add(m.group(), ("t", int(m[1]), int(m[2])))
+
+    rules = [
+        (MONEY, money), (ISO_DATE, iso), (DATE, dotted), (CLOCK, clock),
+        (SAAT, lambda m: add(orig[m.start():m.end()], ("t", int(m[1]), 0))),
+        (DAY_MONTH, lambda m: add(orig[m.start():m.end()], ("d", int(m[1]), MONTHS.index(m[2]) + 1))),
+    ]
+    low = _lower_tr(orig)
+    for pattern, take in rules:
+        low = _blank(pattern, low, take)
+    for n, scale, raw in _items(low):
+        whole = re.split(r"[.,]", raw)[0]
+        if scale:
+            add(f"{raw} {scale}", ("x", n, scale))
+        elif len(whole) > 1 and whole.startswith("0"):
+            add(raw, ("raw", raw))  # "007" is backed only by "007", not by "7"
+        elif len(raw) > 1:
+            add(raw, ("n", n))
+    return out
+
+
+SCALE = {"bin": Decimal(10) ** 3, "milyon": Decimal(10) ** 6, "milyar": Decimal(10) ** 9}
+
+
+def _value(num: str, scale: str) -> Decimal:
+    return Decimal(num) * (SCALE[scale] if scale else 1)
+
+
+def _scaled_ok(num: str, scale: str, values: set[Decimal]) -> bool:
+    """'165 milyon' is clean when a source value rounds to 165 at that scale and is within 5%."""
+    n = Decimal(num)
+    if n == 0:
+        return False
+    places = -n.as_tuple().exponent if n.as_tuple().exponent < 0 else 0
+    q = Decimal(1).scaleb(-places)
+    target = n * SCALE[scale]
+    return any((v / SCALE[scale]).quantize(q, rounding=ROUND_HALF_UP) == n
+               and abs(v - target) <= target * Decimal("0.05") for v in values)
+
+
+def check_draft(draft: str | list[str], sources: dict[str, str], allowed_recipients: list[str],
+                draft_name: str = "birleşik cevap", parts: list[str] | None = None) -> list[str]:
+    """parts: agent outputs that the draft is made of; the draft is only flagged for an instruction
+    phrase that is in no source and in no part (one that appeared in the merge itself).
+    A list draft is pieces put side by side: each piece is scanned alone, so the end of one piece and the
+    start of the next never make a phrase together."""
+    pieces = [draft] if isinstance(draft, str) else list(draft)
+    draft = "\n".join(pieces)
     issues: list[str] = []
-    known = set()
+    facts: set[tuple] = set()
+    values: set[Decimal] = set()
     for text in sources.values():
-        known |= _numbers(text)
-    for num in sorted(_numbers(draft), key=lambda n: draft.find(n)):
-        if len(num) > 1 and num not in known:
-            issues.append(f"uydurma olabilir: {num}")
+        facts |= _facts(text)
+        values |= {_value(n, sc) for n, sc, _ in _items(text)}
+
+    def backed(key):
+        return _scaled_ok(key[1], key[2], values) if key[0] == "x" else key in facts
+
+    seen = set()
+    for raw, keys in _claims(draft):
+        if keys in seen:
+            continue
+        seen.add(keys)
+        if not any(backed(k) for k in keys):
+            issues.append(f"uydurma olabilir: {raw}")
     allowed = {a.lower() for a in allowed_recipients}
     for addr in dict.fromkeys(EMAIL.findall(draft)):
         if addr.lower() not in allowed:
             issues.append(f"izinsiz alıcı: {addr}")
+    known: set[str] = set()
     for name, text in sources.items():
-        low = _lower_tr(text)
-        if any(p in low for p in INJECTION):
-            issues.append(f"gizli talimat: {name}")
+        found = injection_phrases(text)
+        known |= found
+        issue = f"gizli talimat: {name}"
+        if found and issue not in issues:
+            issues.append(issue)
+    for text in parts or []:
+        known |= injection_phrases(text)
+    if set().union(*map(injection_phrases, pieces)) - known:
+        issues.append(f"gizli talimat: {draft_name}")
     return issues
 
 
@@ -67,10 +280,39 @@ def _allowed(context: dict) -> list[str]:
     return allowed + [a for a in _contact_addresses(context) if a not in allowed]
 
 
+SOURCE_CAP = 6000  # per agent; keeps a long mailbox from flooding the gate's prompt
+HIDDEN_KEYS = {"gorev"}  # the task is already in the agent's output; *_json and _* are machine data
+
+
+def _agent_sources(prev: dict) -> str:
+    parts = [f"{k}: {v}" for k, v in (prev.get("sources") or {}).items()
+             if k not in HIDDEN_KEYS and not k.startswith("_") and not k.endswith("_json")]
+    text = "\n".join(parts)
+    return text if len(text) <= SOURCE_CAP else text[:SOURCE_CAP] + "\n[kırpıldı]"
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
     previous = context.get("previous") or []
-    draft = "\n".join(p.get("text", "") for p in previous)
-    sources = {f"{p['agent']}/{name}": text
-               for p in previous for name, text in (p.get("sources") or {}).items()}
-    issues = check_draft(draft, sources, _allowed(context))
-    return {"kod_bulgulari": "\n".join(issues) if issues else "kod bir sorun bulmadı"}
+    labels = step_labels(previous)
+    draft = [p.get("text", "") for p in previous]  # side by side, each scanned alone
+    sources = {f"{label}/{name}": text
+               for label, p in zip(labels, previous) for name, text in (p.get("sources") or {}).items()}
+    issues = check_draft(draft, sources, _allowed(context), "ajan çıktılarının birleşimi",
+                         [p.get("text", "") for p in previous])
+    now = context.get("now") or datetime.now()
+    out = {"kod_bulgulari": "\n".join(issues) if issues else "kod bir sorun bulmadı",
+           "bugun": f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y}"}
+    if any(p.get("sensitive") is True for p in previous):
+        # sensitive tasks run the gate on a small local model, which echoed its sources and
+        # invented contradictions; there the code check is the whole gate
+        head = "SORUN VAR" if issues else "TEMİZ"
+        lines = [head, "(hassas iş: yalnız kod denetimi yapıldı)"] + [f"- {i}" for i in issues]
+        out["_skip_model"] = "1"
+        out["_metin"] = "\n".join(lines)
+        return out
+    # what each agent read: without it the model called correct answers "kontrol edilemedi"
+    for label, p in zip(labels, previous):
+        shown = _agent_sources(p)
+        if shown:
+            out[f"kaynak:{label}"] = shown
+    return out

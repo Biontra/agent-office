@@ -3,7 +3,7 @@
 from datetime import date
 
 from office.store import Store
-from office.usage import cli_usage, provider_calls_month, provider_calls_today
+from office.usage import cli_usage, grand_total_line, provider_calls_month, provider_calls_today
 
 USAGE_DAYS = 30
 
@@ -41,9 +41,13 @@ def gather(task: str, context: dict) -> dict[str, str]:
     budget = float(budget) if isinstance(budget, (int, float)) else 5.0
     calls = provider_calls_today(store, today)
     usage = cli_usage(date.fromordinal(today.toordinal() - USAGE_DAYS), context.get("usage_roots"))
+    cli_lines = [f"{n}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for n, vals in usage.items()]
+    total_line = grand_total_line(usage)
+    if total_line:
+        cli_lines.append(total_line)
     return {
         "esik": "\n".join(over_threshold(store, limits, budget, today=today)),
         "bugun_cagrilar": ", ".join(f"{k} {v}" for k, v in sorted(calls.items())) or "yok",
         "ay_maliyet": f"{store.month_cost():.2f}/{budget:.2f} $",
-        "cli": "\n".join(f"{n}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for n, vals in usage.items()),
+        "cli": "\n".join(cli_lines),
     }

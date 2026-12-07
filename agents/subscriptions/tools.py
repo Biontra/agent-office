@@ -10,7 +10,7 @@ from email import message_from_bytes, policy
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
-from office.usage import cli_usage, provider_calls_today
+from office.usage import cli_usage, grand_total_line, provider_calls_today
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
 KNOWN_VENDORS = {
@@ -120,6 +120,39 @@ def due_soon(subs: list[Sub], today: date, days: int = 3) -> list[Sub]:
     return [s for s in subs if 0 <= (s.next_renewal - today).days <= days]
 
 
+def this_week(subs: list[Sub], today: date) -> str:
+    """Renewals from today to Sunday, as one ready sentence: the model misread "bu hafta"."""
+    sunday = date.fromordinal(today.toordinal() + 6 - today.weekday())
+    span = f"{today:%d.%m}-{sunday:%d.%m}"
+    due = [s for s in subs if today <= s.next_renewal <= sunday]
+    if not due:
+        return f"Bu hafta ({span}) yenileme yok."
+    return f"Bu hafta ({span}) yenilenecek: " + ", ".join(
+        f"{s.vendor} {s.amount:.2f} {s.currency} {s.next_renewal:%d.%m.%Y}" for s in due)
+
+
+NONE_SAID = re.compile(r"(yenilen\w*|abonelik\w*)[^.\n]{0,40}\byok\b|\bhiç(bir)?\b[^.\n]{0,30}yenilen", re.I)
+
+
+def postcheck(text: str, sources: dict) -> list[str]:
+    week = str(sources.get("bu_hafta") or "")
+    if "yenilenecek:" in week and NONE_SAID.search(text):
+        return ["bu hafta yenileme var ama cevap yok diyor: " + week.split("yenilenecek: ", 1)[1]]
+    return []
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    """The week line comes from code, not the model: it skipped it once and the answer said "yok"."""
+    week = str(sources.get("bu_hafta") or "").strip()
+    if not week:
+        return
+    text = out.text.replace("bu_hafta: " + week, week)
+    if week not in text:
+        text = f"{week}\n\n{text}"
+        out.errors[:] = [e for e in out.errors if not e.startswith("bu hafta yenileme var")]
+    out.text = text
+
+
 def has_news(sources: dict) -> bool:
     return bool(str(sources.get("yaklasan") or "").strip())
 
@@ -152,6 +185,13 @@ def _table(subs: list[Sub]) -> str:
                      for s in subs)
 
 
+def _totals(subs: list[Sub]) -> str:
+    sums: dict[str, float] = {}
+    for s in subs:
+        sums[s.currency] = sums.get(s.currency, 0.0) + s.amount
+    return ", ".join(f"{v:.2f} {k}" for k, v in sorted(sums.items()))
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
     today = context.get("today") or date.today()
@@ -160,9 +200,14 @@ def gather(task: str, context: dict) -> dict[str, str]:
     for path in sorted(folder.glob("*")) if folder.is_dir() else []:
         if path.suffix.lower() in (".csv", ".pdf"):
             txns += parse_statement(path)
-    subs = find_subscriptions(txns)
+    # A row dated after today is not a charge yet (sample statements run ahead); counting it
+    # pushed renewals a month too far ("Gemini 09.01" while it renews on 09.12).
+    subs = find_subscriptions([t for t in txns if t.date <= today])
     usage = cli_usage(date.fromordinal(today.toordinal() - USAGE_DAYS), context.get("usage_roots"))
     usage_lines = [f"{name}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for name, vals in usage.items()]
+    total_line = grand_total_line(usage)
+    if total_line:
+        usage_lines.append(total_line)
     store = context.get("store")
     if store is not None:
         calls = provider_calls_today(store, today)
@@ -172,6 +217,8 @@ def gather(task: str, context: dict) -> dict[str, str]:
     return {
         "abonelikler": _table(subs) or "abonelik bulunamadı",
         "yaklasan": _table(due_soon(subs, today)),
+        "bu_hafta": this_week(subs, today),
+        "aylik_toplam": _totals(subs) or "abonelik yok",
         "kullanim": "\n".join(usage_lines),
         "faturalar": "\n".join(invoices) or "fatura yok",
     }

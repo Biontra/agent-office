@@ -129,17 +129,14 @@ def plan_blocks(events: list[Event], now: datetime, days: int = 7, block_minutes
 
 
 def _parse_events(text: str) -> list[Event]:
+    """One list, or JSON objects back to back (one per line or indented, as the MCP sends them)."""
+    decoder, items, pos = json.JSONDecoder(), [], 0
     text = text.strip()
-    items: list = []
-    if text:
-        try:
-            data = json.loads(text)
-            items = data if isinstance(data, list) else [data]
-        except json.JSONDecodeError:
-            for line in text.splitlines():
-                line = line.strip()
-                if line:
-                    items.append(json.loads(line))
+    while pos < len(text):
+        data, pos = decoder.raw_decode(text, pos)
+        items.extend(data if isinstance(data, list) else [data])
+        while pos < len(text) and text[pos].isspace():
+            pos += 1
     return [Event(i["summary"], datetime.fromisoformat(i["start"]), datetime.fromisoformat(i["end"]),
                   i.get("location", ""), i.get("uid", "")) for i in items]
 
@@ -157,6 +154,58 @@ def _fmt(e: Event) -> str:
     return f"{DAY_NAMES[e.start.weekday()]} {e.start:%d.%m %H:%M}-{e.end:%H:%M} {e.summary}"
 
 
+def this_week(events: list[Event], today: date) -> str:
+    """Exams from today through Sunday; the model must not calculate the boundary."""
+    sunday = today + timedelta(days=6 - today.weekday())
+    span = f"{today:%d.%m}-{sunday:%d.%m}"
+    upcoming = sorted((e for e in exams(events) if e.start.date() >= today), key=lambda e: e.start)
+    due = [e for e in upcoming if e.start.date() <= sunday]
+
+    def label(e):
+        return f"{_course(e.summary)} {DAY_NAMES[e.start.weekday()]} {e.start:%d.%m %H:%M}"
+
+    if due:
+        return f"Bu hafta ({span}) sınav: " + "; ".join(label(e) for e in due) + "."
+    text = f"Bu hafta ({span}) sınav yok."
+    if upcoming:
+        e = upcoming[0]
+        text += f" Sonraki: {label(e)} ({(e.start.date() - today).days} gün sonra)."
+    return text
+
+
+WEEK_ERROR = "bu hafta sınav yok ama cevap haftadışı sınavı bu hafta diyor"
+EXAM_DATE = re.compile(r"(?<!\d)\d{2}\.\d{2}(?!\d)")
+# A date's dots are not sentence boundaries.
+SENTENCE_END = re.compile(r"(?<=[!?])\s*|(?<!\d)\.\s*|\.(?!\d)\s*|\n+")
+
+
+def _wrong_week_sentences(text: str, sources: dict) -> list[str]:
+    if "sınav yok." not in str(sources.get("bu_hafta_sinav") or ""):
+        return []
+    dates = set(EXAM_DATE.findall(str(sources.get("sinavlar") or "")))
+    return [s for s in SENTENCE_END.split(text)
+            if "bu hafta" in _lower(s) and dates.intersection(EXAM_DATE.findall(s))]
+
+
+def postcheck(text: str, sources: dict) -> list[str]:
+    return [WEEK_ERROR] if _wrong_week_sentences(text, sources) else []
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    request = f"{sources.get('gorev', '')} {context.get('sentence', '')}"
+    week = str(sources.get("bu_hafta_sinav") or "").strip()
+    if "bu hafta" not in _lower(request) or not week:
+        return
+    text = out.text.replace("bu_hafta_sinav: " + week, week)
+    # Remove the detected false claim before clearing its error.
+    for sentence in _wrong_week_sentences(text, sources):
+        text = text.replace(sentence + ".", "").replace(sentence, "")
+    if week not in text:
+        text = f"{week}\n\n{text.strip()}"
+    out.text = text
+    out.errors[:] = [e for e in out.errors if not e.startswith(WEEK_ERROR)]
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
     now = context.get("now") or datetime.now().replace(second=0, microsecond=0)
     out: dict[str, str] = {"gorev": task}
@@ -168,6 +217,9 @@ def gather(task: str, context: dict) -> dict[str, str]:
         out["mcp"] = "okunamadı: calendar"
         return out
     out["mcp"] = mcp
+    out["bu_hafta_sinav"] = this_week(events, now.date())
+    today = [_fmt(e) for e in events if e.start.date() == now.date()]
+    out["bugun"] = f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y}: " + ("; ".join(today) if today else "olay yok")
     week_end = start + timedelta(days=7)
     out["takvim"] = "\n".join(_fmt(e) for e in events if e.start < week_end) or "olay yok"
     out["sinavlar"] = "\n".join(_fmt(e) for e in exams(events) if e.end > now) or "sınav yok"

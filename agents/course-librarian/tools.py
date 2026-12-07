@@ -31,7 +31,7 @@ def _parse_listing(text: str, folder: Path) -> list[Path]:
 
 def gather(task: str, context: dict) -> dict[str, str]:
     folder = course_dir()
-    status = {"mcp": "filesystem"}
+    status: dict[str, str] = {}  # only a closed MCP is reported; "mcp: filesystem" alone confused the model
 
     def list_files(f: Path) -> list[Path]:
         try:
@@ -42,7 +42,7 @@ def gather(task: str, context: dict) -> dict[str, str]:
 
     index = PdfIndex(db_path())
     added = index.index_folder(folder, list_files)
-    out: dict[str, str] = {"mcp": status["mcp"]}
+    out: dict[str, str] = dict(status)
     if index.errors:
         out["hatalar"] = "\n".join(index.errors)
     if context.get("trigger"):  # new file: only re-index, no model call
@@ -52,6 +52,13 @@ def gather(task: str, context: dict) -> dict[str, str]:
     hits = index.search(task)
     out["gorev"] = task
     out["sayfalar"] = "\n".join(f"{h.file} s.{h.page}: {h.snippet}" for h in hits) or "eşleşen sayfa yok"
+    # one line per file: the model listed "X s.1" and "X s.3" as two separate files
+    by_file: dict[str, list[int]] = {}
+    for h in hits:
+        by_file.setdefault(h.file, []).append(h.page)
+    out["dosyalar"] = "\n".join(
+        f"{f}: " + ", ".join(f"s.{p}" for p in sorted(set(pages))) for f, pages in by_file.items()
+    ) or "eşleşen dosya yok"
     out["hits_json"] = json.dumps([asdict(h) for h in hits], ensure_ascii=False)
     return out
 
