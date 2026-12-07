@@ -655,7 +655,8 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
                          and all(is_local(m) for m in spec.chain))
         out = run_agent(spec, task, context, store=store, task_id=task_id, call=call, env=env)
         outputs.append(out)
-        by_id = {r["id"]: r for r in store.approvals()}
+        # any status: Kaan deciding the agent's approval before this read must not leave its marker pending
+        by_id = {r["id"]: r for r in store.approvals(None)}
         for aid in out.pending_approvals:
             marker = markers.pop(by_id[aid]["action"], None) if aid in by_id else None
             if marker is not None:  # the agent's concrete proposal replaces the keyword marker

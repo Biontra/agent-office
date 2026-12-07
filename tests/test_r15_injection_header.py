@@ -494,6 +494,24 @@ def test_kaans_own_marker_stays_an_exception_after_it_is_decided(office, approve
     assert reply.outputs[-1].text.splitlines()[0] == WARN1
 
 
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("from_kaan", [True, False])
+def test_marker_is_covered_even_when_the_agents_approval_is_decided_before_the_secretary_reads_it(
+        office, monkeypatch, approved, from_kaan):  # noqa: F811
+    """The agent's concrete send replaces the keyword marker whatever the send's status is by then:
+    no stray marker approval may stay pending in the panel."""
+    store = Store(office / "memory" / "office.db")
+    decided = _decide_right_after_agent(monkeypatch, store, approved)
+    reply = handle(MCP_SEND, office_dir=office, call=DemoModels(route("inbox")), env=ENV, from_kaan=from_kaan)
+    assert [r for r in store.approvals("approved" if approved else "rejected")
+            if r["id"] in decided and r["action"] == "send"]  # the agent's send, decided inside the window
+    markers = [r for r in store.approvals(None) if r["agent"] == "secretary" and r["task_id"] == reply.task_id
+               and r["action"] == "send"]
+    assert len(markers) == 1 and markers[0]["status"] == "covered"
+    assert markers[0]["id"] not in reply.pending_approvals
+    assert f"#{markers[0]['id']} " not in reply.text
+
+
 def test_handle_defaults_to_not_kaan():
     import inspect
     p = inspect.signature(handle).parameters["from_kaan"]
