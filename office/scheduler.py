@@ -38,7 +38,8 @@ def _warn_once(where, text: str, current: set[str] | None = None, panel=None, ph
     """Log `text` once; True when it was logged now. `current` collects this tick's warnings so the ones that
     no longer happen can be forgotten (`_forget_fixed`). `panel` (store row) and `phone` (notifier) run once
     each: a failed step is retried next tick, a step that already succeeded is never repeated (no duplicate
-    panel rows), and each step's failure is logged once while it keeps failing."""
+    panel rows), and each step's failure is logged once while it keeps failing. The steps are independent:
+    a failing panel (office.db not writable) does not hold back the phone, and vice versa."""
     key = f"{where}|{text}"
     if current is not None:
         current.add(key)
@@ -48,6 +49,7 @@ def _warn_once(where, text: str, current: set[str] | None = None, panel=None, ph
     if logged_now:
         log.warning("%s (%s)", text, where)
         _warned.add(key + _STEP + "log")
+    all_done = True
     for name, step in (("panel", panel), ("phone", phone)):
         done = key + _STEP + name
         if step is None or done in _warned:
@@ -60,9 +62,11 @@ def _warn_once(where, text: str, current: set[str] | None = None, panel=None, ph
                 _warned.add(failed)
                 log.error("uyarı teslim edilemedi (%s), sonraki turda yeniden denenecek: %s (%s)",
                           name, type(exc).__name__, where)
-            return logged_now
+            all_done = False
+            continue  # the other step is still tried this tick
         _warned.add(done)
-    _warned.add(key)
+    if all_done:
+        _warned.add(key)
     return logged_now
 
 
