@@ -136,6 +136,9 @@ def _field(folder: str, data: dict, key: str):
             raise _FolderError(f"{key} eksik", f"{folder}: {key} eksik")
     elif kind == "list":
         ok = isinstance(value, list) and all(isinstance(v, str) for v in value)
+        if ok and not all(v.strip() for v in value):
+            reason = f"{key} alanında boş öğe var"
+            raise _FolderError(reason, f"{folder!r}: {reason}")
     else:
         try:
             value = yes_no(value)
@@ -164,14 +167,16 @@ def _load_one(yml: Path, agents: dict) -> AgentSpec | None:
     if not _field(folder, data, "enabled"):
         return None  # a disabled folder is never checked further
     name = data.get("name", folder)
+    if name is not None and not isinstance(name, str):
+        reason = f"name alanı türü hatalı ({_KIND_TEXT['str']})"
+        raise _FolderError(reason, f"{folder!r}: {reason}")
     problem = _name_problem(folder, name, agents)
     if problem is not None:
         reason = ("geçersiz ajan adı" if not valid_agent_name(folder) or not valid_agent_name(name) else
                   "yaml'daki ad klasör adıyla aynı değil" if name != folder else "ajan adı zaten yüklü")
         raise _FolderError(reason, problem)
-    for key in REQUIRED:
-        if not data.get(key):
-            raise _FolderError(f"{key} eksik", f"{name}: {key} eksik")
+    for key in REQUIRED:  # absent/None/blank text -> "eksik", present with a wrong type -> "türü hatalı"
+        _field(name, data, key)
     fields = {key: _field(name, data, key) for key in FIELD_TYPES}
     spec = AgentSpec(**{k: v for k, v in fields.items() if k in AgentSpec.__dataclass_fields__},
                      dir=yml.parent)

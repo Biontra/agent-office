@@ -3,6 +3,7 @@
 One `tick` evaluates every trigger in order (never in parallel: heavy jobs run one at a time).
 """
 
+import logging
 import os
 import re
 import threading
@@ -24,6 +25,43 @@ PROACTIVE_TASK = "Proaktif kontrol: Kaan'a bugün bilmesi gerekeni söyle."
 BODY_LIMIT = 120
 LOOKBACK = timedelta(hours=24)
 BEFORE_OUTPUT_REASON = "her çıktıdan önce sekreter çalıştırır"
+log = logging.getLogger(__name__)
+_warned: set[str] = set()  # a bad secretary.triggers value is logged once per process, not every minute
+
+
+def _warn_once(where: Path, text: str) -> None:
+    key = f"{where}|{text}"
+    if key not in _warned:
+        _warned.add(key)
+        log.warning("%s (%s)", text, where)
+
+
+def _secretary_triggers(office: dict, where: Path) -> list[str]:
+    """The secretary's trigger texts. A single text is one trigger (never split into letters); a value that
+    is not a list, or an item that is not text, is left out and logged once."""
+    sec = office.get("secretary")
+    if sec is None:
+        return []
+    if not isinstance(sec, dict):
+        _warn_once(where, f"office.yaml secretary.triggers okunamadı: secretary bir sözlük değil ({type(sec).__name__})")
+        return []
+    raw = sec.get("triggers")
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        return [raw]
+    if not isinstance(raw, list):
+        _warn_once(where, f"office.yaml secretary.triggers bir liste değil ({type(raw).__name__}), yok sayıldı")
+        return []
+    good = []
+    for i, item in enumerate(raw):
+        if isinstance(item, str):
+            good.append(item)
+        else:
+            _warn_once(where, f"office.yaml secretary.triggers[{i}] metin değil ({type(item).__name__}: {item!r:.40}), atlandı")
+    return good
+
+
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 
 
@@ -281,15 +319,18 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
             except Exception as exc:  # one broken trigger must not stop the others
                 fail(spec.name, exc)
 
-    for raw in (office.get("secretary") or {}).get("triggers") or []:
-        trigger = parse_trigger(raw, env)
-        if trigger.kind != "cron" or not trigger.enabled:
-            continue
+    for raw in _secretary_triggers(office, office_dir):
         try:
+            trigger = parse_trigger(raw, env)
+            if trigger.kind != "cron" or not trigger.enabled:
+                continue
             if not due("secretary", trigger):
                 continue
             reply = secretary(BRIEFING, office_dir=office_dir, handoff=False)
-            hidden = any(getattr(specs.get(o.agent), "sensitive", False) for o in reply.outputs)
+            # fail closed, as mcp_server._has_sensitive: an agent unknown now (folder skipped or removed after
+            # it ran) or not clearly sensitive: false counts as sensitive, its text stays in the panel
+            hidden = any(o.agent not in specs or specs[o.agent].sensitive is not False
+                         for o in getattr(reply, "outputs", None) or [])
             _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden)
             runs.append(Run("secretary", trigger.raw, reply.task_id, True))
         except Exception as exc:
