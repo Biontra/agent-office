@@ -26,40 +26,113 @@ BODY_LIMIT = 120
 LOOKBACK = timedelta(hours=24)
 BEFORE_OUTPUT_REASON = "her çıktıdan önce sekreter çalıştırır"
 log = logging.getLogger(__name__)
-_warned: set[str] = set()  # a bad secretary.triggers value is logged once per process, not every minute
+_warned: set[str] = set()  # a bad setting is logged once while it stays bad, not every minute
+DEFAULT_DB = "memory/office.db"
+BROKEN_SPELL = "zamanlayıcı: office.yaml bir süre okunamadı, zamanlayıcı o sürede çalışmadı."
 
 
-def _warn_once(where: Path, text: str) -> None:
+_STEP = "\x00"  # marks a delivery step of a warning key inside _warned
+
+
+def _warn_once(where, text: str, current: set[str] | None = None, panel=None, phone=None) -> bool:
+    """Log `text` once; True when it was logged now. `current` collects this tick's warnings so the ones that
+    no longer happen can be forgotten (`_forget_fixed`). `panel` (store row) and `phone` (notifier) run once
+    each: a failed step is retried next tick, a step that already succeeded is never repeated (no duplicate
+    panel rows), and each step's failure is logged once while it keeps failing."""
     key = f"{where}|{text}"
-    if key not in _warned:
-        _warned.add(key)
+    if current is not None:
+        current.add(key)
+    if key in _warned:
+        return False
+    logged_now = key + _STEP + "log" not in _warned
+    if logged_now:
         log.warning("%s (%s)", text, where)
+        _warned.add(key + _STEP + "log")
+    for name, step in (("panel", panel), ("phone", phone)):
+        done = key + _STEP + name
+        if step is None or done in _warned:
+            continue
+        try:
+            step()
+        except Exception as exc:
+            failed = f"{done}{_STEP}{type(exc).__name__}"
+            if failed not in _warned:
+                _warned.add(failed)
+                log.error("uyarı teslim edilemedi (%s), sonraki turda yeniden denenecek: %s (%s)",
+                          name, type(exc).__name__, where)
+            return logged_now
+        _warned.add(done)
+    _warned.add(key)
+    return logged_now
 
 
-def _secretary_triggers(office: dict, where: Path) -> list[str]:
-    """The secretary's trigger texts. A single text is one trigger (never split into letters); a value that
-    is not a list, or an item that is not text, is left out and logged once."""
+def _forget_fixed(where, current: set[str]) -> None:
+    """A setting that read clean this tick loses its warning (and its delivery steps): if it breaks again,
+    it is logged again."""
+    prefix = f"{where}|"
+    for key in [k for k in _warned if k.startswith(prefix) and k.split(_STEP)[0] not in current]:
+        _warned.discard(key)
+
+
+def _why(trigger: "Trigger") -> str:
+    """The parse reason worth showing in a warning (a missing variable), else empty."""
+    return f", {trigger.reason}" if not trigger.enabled and trigger.reason.endswith(" yok") else ""
+
+
+def _secretary_triggers(office: dict, where: Path, current: set[str] | None = None) -> list[tuple[int, str]]:
+    """The secretary's trigger texts with their list index. A single text is one trigger (never split into
+    letters); a value that is not a list, or an item that is not text, is left out and logged once."""
     sec = office.get("secretary")
     if sec is None:
         return []
     if not isinstance(sec, dict):
-        _warn_once(where, f"office.yaml secretary.triggers okunamadı: secretary bir sözlük değil ({type(sec).__name__})")
+        _warn_once(where, f"office.yaml secretary.triggers okunamadı: secretary bir sözlük değil ({type(sec).__name__})",
+                   current)
         return []
     raw = sec.get("triggers")
     if raw is None:
         return []
     if isinstance(raw, str):
-        return [raw]
+        return [(0, raw)]
     if not isinstance(raw, list):
-        _warn_once(where, f"office.yaml secretary.triggers bir liste değil ({type(raw).__name__}), yok sayıldı")
+        _warn_once(where, f"office.yaml secretary.triggers bir liste değil ({type(raw).__name__}), yok sayıldı", current)
         return []
     good = []
     for i, item in enumerate(raw):
         if isinstance(item, str):
-            good.append(item)
+            good.append((i, item))
         else:
-            _warn_once(where, f"office.yaml secretary.triggers[{i}] metin değil ({type(item).__name__}: {item!r:.40}), atlandı")
+            _warn_once(where, f"office.yaml secretary.triggers[{i}] metin değil ({type(item).__name__}: {item!r:.40}), atlandı",
+                       current)
     return good
+
+
+def _path_value(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+# office.yaml values the scheduler reads: key -> (is the value usable, what it should be); a missing key is fine
+_OFFICE_VALUES = {
+    "agents_dir": (_path_value, "boş olmayan metin"),
+    "db_path": (_path_value, "boş olmayan metin"),
+    "quota": (lambda v: v is None or isinstance(v, dict), "sözlük"),
+    "budget_usd_month": (lambda v: v is None or (isinstance(v, (int, float)) and not isinstance(v, bool)), "sayı"),
+}
+
+
+def _office_problem(office_dir: Path) -> tuple[dict, str | None]:
+    """office.yaml and what is wrong with it (None when usable): unreadable, not a mapping, or a value the
+    scheduler reads has the wrong type."""
+    try:
+        office = load_office(Path(office_dir) / "office.yaml")
+    except Exception as exc:  # unreadable or not YAML
+        return {}, f"okunamadı ({type(exc).__name__})"
+    if not isinstance(office, dict):
+        return {}, f"bir sözlük değil ({type(office).__name__})"
+    for key, (usable, want) in _OFFICE_VALUES.items():
+        if key in office and not usable(office[key]):
+            return {}, f"{key} {want} olmalı ({type(office[key]).__name__}: {office[key]!r:.40})"
+    return office, None
 
 
 _VAR = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
@@ -129,18 +202,28 @@ def _parse(raw: str, env, missing: list[str]) -> Trigger:
 
 # --- cron ---
 def _field(spec: str, lo: int, hi: int) -> set[int] | None:
-    """Allowed values of one cron field; None means a bare `*` (unrestricted)."""
+    """Allowed values of one cron field; None means a bare `*` (unrestricted). Parts are `N`, `A-B`, `*/S`
+    or `A-B/S`, every bound inside [lo, hi] and A <= B."""
     if spec == "*":
         return None
     values: set[int] = set()
     for part in spec.split(","):
-        if part.startswith("*/"):
-            step = int(part[2:])
-            if step <= 0:
-                raise ValueError(spec)
-            values.update(range(lo, hi + 1, step))
-        else:
-            values.add(int(part))
+        base, slash, step_text = part.partition("/")
+        step = int(step_text) if slash else 1
+        if step <= 0:
+            raise ValueError(spec)
+        if base == "*" and slash:
+            first, last = lo, hi
+        elif "-" in base:
+            a, b = base.split("-")  # "1-2-3" -> ValueError
+            first, last = int(a), int(b)
+        elif not slash:
+            first = last = int(base)
+        else:  # "5/2": no range to step through
+            raise ValueError(spec)
+        if not (lo <= first <= last <= hi):
+            raise ValueError(spec)
+        values.update(range(first, last + 1, step))
     return values
 
 
@@ -160,13 +243,20 @@ def _matches(fields, when: datetime) -> bool:
     return dom_ok and dow_ok
 
 
-def cron_due(expr: str, now: datetime, last_run: datetime | None) -> bool:
+def _cron_fields(expr: str) -> list | None:
+    """The five parsed cron fields, or None when the expression cannot be read."""
     parts = expr.split()
     if len(parts) != 5:
-        return False
+        return None
     try:
-        fields = [_field(p, lo, hi) for p, (lo, hi) in zip(parts, ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7)))]
+        return [_field(p, lo, hi) for p, (lo, hi) in zip(parts, ((0, 59), (0, 23), (1, 31), (1, 12), (0, 7)))]
     except ValueError:
+        return None
+
+
+def cron_due(expr: str, now: datetime, last_run: datetime | None) -> bool:
+    fields = _cron_fields(expr)
+    if fields is None:
         return False
     now = now.replace(second=0, microsecond=0)
     if last_run is None:
@@ -259,9 +349,18 @@ def _resolve(trigger: Trigger, office_dir: Path) -> Trigger:
 def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, secretary=handle,
          notifier=notify, env=os.environ) -> list[Run]:
     office_dir = Path(office_dir)
-    office = load_office(office_dir / "office.yaml")
+    current: set[str] = set()  # warnings raised this tick; the rest are forgotten at the end
+    office, problem = _office_problem(office_dir)
+    if problem:  # nothing runs on a broken office.yaml; one notice while it stays broken
+        text = f"zamanlayıcı hatası: office.yaml ayar bozuk, {problem}"
+
+        _warn_once(office_dir, text, current, panel=lambda: store.add_notification("scheduler", text, ""),
+                   phone=lambda: notifier(title="scheduler", body=text))
+        _forget_fixed(office_dir, current)
+        return []
     skipped: list[str] = []  # a folder breaking the name rule is left out and logged, the rest still runs
-    specs = load_agents(office_dir / office.get("agents_dir", "agents"), skipped=skipped)
+    agents_dir = office_dir / office.get("agents_dir", "agents")
+    specs = load_agents(agents_dir, skipped=skipped)
     runs: list[Run] = []
 
     def fail(owner: str, exc: Exception) -> None:
@@ -282,6 +381,13 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
     for spec in specs.values():
         for raw in spec.triggers:
             trigger = _resolve(parse_trigger(raw, env), office_dir)
+            if trigger.kind == "cron" and _cron_fields(trigger.arg) is None:
+                _warn_once(office_dir, f"{spec.name} tetiği geçersiz cron ({raw!r:.40}{_why(trigger)}), atlandı",
+                           current)
+                continue
+            if trigger.kind == "?":
+                _warn_once(office_dir, f"{spec.name} tetiği tanınmadı ({raw!r:.40}{_why(trigger)}), atlandı", current)
+                continue
             if not trigger.enabled or trigger.kind in ("before_output", "?"):
                 continue
             try:
@@ -319,23 +425,47 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
             except Exception as exc:  # one broken trigger must not stop the others
                 fail(spec.name, exc)
 
-    for raw in _secretary_triggers(office, office_dir):
+    for i, raw in _secretary_triggers(office, office_dir, current):
         try:
             trigger = parse_trigger(raw, env)
+            if trigger.kind == "?" or (trigger.kind == "cron" and _cron_fields(trigger.arg) is None):
+                _warn_once(office_dir, f"office.yaml secretary.triggers[{i}] tanınmadı ({raw!r:.40}{_why(trigger)}), atlandı", current)
+                continue
             if trigger.kind != "cron" or not trigger.enabled:
                 continue
             if not due("secretary", trigger):
                 continue
             reply = secretary(BRIEFING, office_dir=office_dir, handoff=False)
-            # fail closed, as mcp_server._has_sensitive: an agent unknown now (folder skipped or removed after
-            # it ran) or not clearly sensitive: false counts as sensitive, its text stays in the panel
-            hidden = any(o.agent not in specs or specs[o.agent].sensitive is not False
-                         for o in getattr(reply, "outputs", None) or [])
+            outputs = getattr(reply, "outputs", None) or []
+            hidden = _briefing_hidden(outputs, specs, agents_dir, office_dir, current)
             _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden)
             runs.append(Run("secretary", trigger.raw, reply.task_id, True))
         except Exception as exc:
             fail("secretary", exc)
+    _forget_fixed(office_dir, current)
     return runs
+
+
+def _briefing_hidden(outputs, specs: dict, agents_dir: Path, where: Path | None = None,
+                     current: set[str] | None = None) -> bool:
+    """Fail closed, as mcp_server._has_sensitive: the briefing text is hidden when any agent behind it is
+    unknown or not clearly sensitive: false, in the settings read at tick start OR re-read now (the secretary
+    may have run for minutes and agent.yaml may have turned sensitive meanwhile). A failed re-read hides it."""
+    if not outputs:
+        return False
+    scope = f"{where or agents_dir}#brifing"  # not forgotten by ticks without a briefing, only by a clean re-read
+    try:
+        fresh = load_agents(agents_dir, skipped=[])
+    except Exception as exc:
+        _warn_once(scope, f"brifing öncesi ajan ayarları yeniden okunamadı ({type(exc).__name__}), "
+                   "brifing gizli gönderildi")
+        return True
+    _forget_fixed(scope, set())
+
+    def unsafe(table: dict, agent: str) -> bool:
+        return agent not in table or table[agent].sensitive is not False
+
+    return any(unsafe(specs, o.agent) or unsafe(fresh, o.agent) for o in outputs)
 
 
 class SchedulerThread(threading.Thread):
@@ -347,18 +477,43 @@ class SchedulerThread(threading.Thread):
     def stop(self) -> None:
         self._stop_event.set()
 
+    def _db_path(self) -> tuple[Path, bool]:
+        """db_path from office.yaml and whether office.yaml is broken; the default db while it is broken
+        (tick reports that itself, into that db)."""
+        office, problem = _office_problem(self.office_dir)
+        db = None if problem else office.get("db_path")
+        return self.office_dir / (db if _path_value(db) else DEFAULT_DB), problem is not None
+
     def run(self) -> None:
-        office = load_office(self.office_dir / "office.yaml")
-        store = Store(self.office_dir / office.get("db_path", "memory/office.db"))
+        store, db = None, None
+        broken_db = None  # the db the "ayar bozuk" notice went to, while office.yaml is broken
+        last_error = None  # the catch-all logs one error once while it repeats
+        last_noted = None  # ... and writes it to the panel once, retrying while the store cannot
         while not self._stop_event.is_set():
             try:
-                tick(datetime.now(), office_dir=self.office_dir, store=store)
+                path, broken = self._db_path()
+                if store is None or path != db:  # also picks up the real db once a broken office.yaml is fixed
+                    store, db = Store(path), path
+                if broken:
+                    broken_db = path
+                elif broken_db is not None:
+                    if path != broken_db:  # the panel reads this db and never saw the notice
+                        store.add_notification("scheduler", BROKEN_SPELL, "")
+                    broken_db = None
+                tick(datetime.now(), office_dir=self.office_dir, store=store, runner=run_agent, secretary=handle,
+                     notifier=notify)
+                last_error = last_noted = None
             except Exception as exc:
                 text = f"zamanlayıcı hatası: {type(exc).__name__}"
-                try:
-                    store.add_notification("scheduler", text, "")
-                except Exception:
-                    pass
+                if text != last_error:
+                    log.error("%s (%s)", text, self.office_dir)
+                    last_error = text
+                if text != last_noted and store is not None:
+                    try:
+                        store.add_notification("scheduler", text, "")
+                        last_noted = text
+                    except Exception:
+                        pass
             self._stop_event.wait(self.interval)
 
 
