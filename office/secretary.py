@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import unicodedata
 import uuid
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -10,7 +11,7 @@ from pathlib import Path
 
 from office.agent_runner import AgentOutput, load_tools, run_agent
 from office.config import AgentSpec, load_agents, load_office, step_labels, valid_agent_name
-from office.guard import mark_quoted, outside_quotes, risky_actions_in, wrap_untrusted
+from office.guard import _lower_tr, mark_quoted, outside_quotes, risky_actions_in, wrap_untrusted
 from office.handoff import wants_end, wants_handoff
 from office.models import NoModelAvailable, complete, is_local
 from office.store import Store
@@ -30,6 +31,19 @@ ACTION_LABELS = {
     "send": "gönderme", "delete": "silme", "calendar_write": "takvime yazma",
     "pay": "ödeme", "cancel_subscription": "abonelik iptali",
 }
+
+
+def _fold_tr(text: str) -> str:
+    # comparison only: NFC, Turkish lowercase, drop combining dot, dotless i -> i
+    folded = _lower_tr(unicodedata.normalize("NFC", text)).replace("\u0307", "")
+    return folded.replace("\u0131", "i")
+
+
+def _contains_words(part: str, whole: str) -> bool:
+    a = _fold_tr(part).strip()
+    if not any(ch.isalnum() for ch in a):
+        return False
+    return re.search(r"(?<!\w)" + re.escape(a) + r"(?!\w)", _fold_tr(whole)) is not None
 
 
 @dataclass
@@ -472,7 +486,7 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
 
     if plan.kind == "remember":
         # The stored text is Kaan's own wording, never the model's paraphrase.
-        pref = plan.text if plan.text.lower() in sentence.lower() else sentence.strip()
+        pref = plan.text if _contains_words(plan.text, sentence) else sentence.strip()
         store.add_preference(pref, plan.agent)
         # A preference sentence ("toplantı koyma") is not a request: drop the keyword-triggered approvals.
         for aid in pending:
