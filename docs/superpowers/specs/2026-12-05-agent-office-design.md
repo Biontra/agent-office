@@ -86,6 +86,8 @@ Model değiştirmek tek satır YAML'dır. Her ajanın bir fallback listesi var: 
 Sayım: 13 model, 6 sağlayıcı, 7 firma. En büyük pay Alibaba'da: 4/13, yani %31 (sınır %40). 3 yerel, 10 ücretsiz. `tests/test_office_shape.py` bu sayıları (en az 10 model, 6 sağlayıcı, tek firma en çok %40) her çalıştırmada denetler. Yeni iki model adı (`llama-3.3-70b-versatile`, `qwen/qwen3-coder:free`) çevrimiçi doğrulanmadı.
 Model adlarının ücretsiz listelerde hâlâ durduğu kurulumda doğrulanacak; durmayan model aynı firmanın ücretsiz eşdeğeriyle değiştirilir.
 
+**Kurulum güncellemesi (6 Ara, canlı denemeyle):** 5 model artık ücretsiz değildi ya da kalkmıştı. Değişenler: proje bekçisi `groq/qwen/qwen3.8-27b` (aynı firma), video kurgu `groq/openai/gpt-oss-20b` (Groq'ta Llama kalmadı), planlayıcı `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (DeepSeek ücretsizi kalktı), kalite denetçisi `openrouter/baidu/ernie-5.5-flash-preview:free` (Mistral ücretsizi kalktı; yine üreticilerden farklı firma), Three.js `openrouter/nvidia/nemotron-3.5-lightning:free` (Qwen3 Coder ücretsizi kalktı). Yeni sayım: 13 model, 6 sağlayıcı, 7 firma; en büyük pay Alibaba 3/13 (%23).
+
 ## 6. Mimari
 
 ```

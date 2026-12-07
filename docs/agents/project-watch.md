@@ -2,7 +2,7 @@
 
 **What it does:** Scans every watched repo and writes one page: uncommitted files, commits not pushed, open PRs, and the first 20 lines of the repo's handoff note (`DEVIR.md`, `STATE.md` or `HANDOFF.md`).
 
-**Model:** `groq/qwen/qwen3-32b` (fallback `gemini/gemini-flash-lite-latest` → `ollama/qwen3:4b`). Why: fast and good at following a fixed report shape; the facts come from code, the model only orders and summarizes them.
+**Model:** `groq/qwen/qwen3.8-27b` (fallback `gemini/gemini-flash-lite-latest` → `ollama/qwen3:4b`). Why: fast and good at following a fixed report shape; the facts come from code, the model only orders and summarizes them.
 
 **Tools:** `git status / rev-list / log` (local), `gh pr list` (only if `gh` is installed and logged in; skipped otherwise).
 

@@ -63,17 +63,17 @@ flowchart TD
 |---|---|---|---|
 | secretary | splits the sentence, merges answers | groq/gpt-oss-120b | gemini-flash-lite → ollama/qwen3:4b |
 | week-tracker | weekly task PDF: deadlines, commit rules | gemini-flash-lite | groq/gpt-oss-120b → ollama |
-| project-watch | uncommitted work and open PRs across repos | groq/qwen3-32b | gemini-flash-lite → ollama |
-| planner | study blocks around classes and exams | openrouter/deepseek-chat-v3.1:free | groq → ollama |
+| project-watch | uncommitted work and open PRs across repos | groq/qwen3.8-27b | gemini-flash-lite → ollama |
+| planner | study blocks around classes and exams | openrouter/nemotron-3-ultra:free | groq → ollama |
 | inbox | prioritises mail, drafts replies, never sends | ollama/llama3.2:3b (local only) | ollama/qwen3:4b |
 | subscriptions | renewals from statements, never pays | ollama/tutar-qwen-q4km (local only) | ollama/qwen3:4b |
 | course-librarian | answers from course notes with file and page | cohere/command-r-08-2024 | gemini-flash-lite → ollama |
 | physics-partner | questions your physics idea, never answers it | gemini-3.5-flash | groq → ollama |
 | recording-notes | lecture transcript (local Whisper) to notes | cloudflare/llama-3.3-70b | gemini-flash-lite → ollama |
-| video-editor | finds silences and filler words to cut | groq/llama-3.3-70b | gemini-flash-lite → ollama |
-| threejs-explainer | turns a topic into a vertical Three.js scene | openrouter/qwen3-coder:free | gemini-flash-lite → ollama |
+| video-editor | finds silences and filler words to cut | groq/gpt-oss-20b | gemini-flash-lite → ollama |
+| threejs-explainer | turns a topic into a vertical Three.js scene | openrouter/nemotron-3.5-lightning:free | gemini-flash-lite → ollama |
 | quota-watch | free-tier quotas and budget, warns at 80% | ollama/qwen3:4b | none |
-| quality-gate | checks every output before it reaches you | openrouter/mistral-small-3.2:free | gemini-flash-lite → ollama |
+| quality-gate | checks every output before it reaches you | openrouter/ernie-5.5-flash:free | gemini-flash-lite → ollama |
 
 One card per agent in [docs/agents/](docs/agents/). Prompts and the panel are in Turkish.
 
