@@ -57,6 +57,9 @@ def extract_deadlines(text: str, year: int | None = None) -> list[dict]:
 
 
 def commit_rule_check(repo: Path, since: str, min_commits: int = 6, min_days: int = 3) -> dict:
+    since = since.strip()
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", since):
+        since += " 00:00:00"  # git tarih-only girişte günün şimdiki saatini kullanır
     res = subprocess.run(
         ["git", "-C", str(repo), "log", f"--since={since}", "--date=format-local:%Y-%m-%d %H",
          "--format=%cd"], capture_output=True, text=True, timeout=20)

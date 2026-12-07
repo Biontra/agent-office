@@ -76,3 +76,25 @@ def test_broken_pdf_reported(tmp_path):
 def test_example_week_file_gives_deadlines():
     out = tools().gather("ne kaldı", {"week_dir": str(ROOT / "examples" / "week"), "year": 2026})
     assert "2026-12-18" in out["tarihler"]
+
+
+def _pin_now(monkeypatch):
+    # git "şimdi"yi 06 Ara 15:00 yerel saate sabitler; tarih-only --since bu saati kullanır
+    from datetime import datetime
+    ts = int(datetime(2026, 12, 6, 15, 0, 0).timestamp())
+    monkeypatch.setenv("GIT_TEST_DATE_NOW", str(ts))
+
+
+def test_since_date_only_boundary_is_midnight(tmp_path, monkeypatch):
+    _pin_now(monkeypatch)
+    dates = ["2026-12-05T23:59:59", "2026-12-06T00:00:00"]
+    r = tools().commit_rule_check(_repo(tmp_path, dates), since="2026-12-06")
+    assert r["commits"] == 1
+
+
+def test_since_with_surrounding_whitespace(tmp_path, monkeypatch):
+    _pin_now(monkeypatch)
+    dates = ["2026-12-05T23:59:59", "2026-12-06T00:00:00"]
+    repo = _repo(tmp_path, dates)
+    for s in (" 2026-12-06 ", " 2026-12-06", "2026-12-06 "):
+        assert tools().commit_rule_check(repo, since=s)["commits"] == 1, s
