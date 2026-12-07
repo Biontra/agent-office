@@ -86,9 +86,13 @@ class Store:
         d["payload"] = json.loads(d["payload"] or "{}")
         return d
 
-    def approvals(self, status: str = "pending") -> list[dict]:
+    def approvals(self, status: str | None = "pending") -> list[dict]:
+        """Approvals in one status; status=None is every approval, whatever its status."""
         with self._conn() as c:
-            rows = c.execute("SELECT * FROM approvals WHERE status=? ORDER BY id", (status,)).fetchall()
+            if status is None:
+                rows = c.execute("SELECT * FROM approvals ORDER BY id").fetchall()
+            else:
+                rows = c.execute("SELECT * FROM approvals WHERE status=? ORDER BY id", (status,)).fetchall()
         return [self._approval(r) for r in rows]
 
     def decide(self, approval_id: int, approved: bool) -> dict:

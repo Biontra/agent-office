@@ -439,7 +439,7 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
                 continue
             if not due("secretary", trigger):
                 continue
-            reply = secretary(BRIEFING, office_dir=office_dir, handoff=False)
+            reply = secretary(BRIEFING, office_dir=office_dir, handoff=False, from_kaan=True)
             outputs = getattr(reply, "outputs", None) or []
             hidden = _briefing_hidden(outputs, specs, agents_dir, office_dir, current)
             _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden)

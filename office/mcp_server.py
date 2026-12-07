@@ -43,7 +43,7 @@ def build_server(office_dir: Path, handler=handle) -> FastMCP:
         if not cumle or not cumle.strip():
             return "Boş görev verilemez."
         try:
-            reply = await asyncio.to_thread(handler, cumle, office_dir=office_dir, handoff=False)
+            reply = await asyncio.to_thread(handler, cumle, office_dir=office_dir, handoff=False, from_kaan=False)
         except Exception:
             return "Sekreter şu an cevap veremedi."
         if _has_sensitive(reply, office_dir):

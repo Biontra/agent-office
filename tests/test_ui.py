@@ -18,7 +18,7 @@ def test_post_task_returns_reply(tmp_path):
     office = make_office(tmp_path)
     seen = []
 
-    def fake_handle(sentence, *, office_dir):
+    def fake_handle(sentence, *, office_dir, from_kaan):
         seen.append((sentence, office_dir))
         return OfficeReply("abc", "Cevap", [], [])
 

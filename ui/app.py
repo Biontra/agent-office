@@ -76,7 +76,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         sentence = str(body.get("sentence") or "").strip()
         if not sentence:
             raise HTTPException(400, "Boş görev")
-        reply = handler(sentence, office_dir=office_dir)
+        reply = handler(sentence, office_dir=office_dir, from_kaan=True)
         return {
             "task_id": reply.task_id,
             "text": reply.text,

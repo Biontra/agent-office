@@ -529,8 +529,9 @@ def _handoff(sentence: str, agents: dict[str, AgentSpec], store: Store, task_id:
 
 
 def handle(sentence: str, *, office_dir: Path = Path("."), call=None, env=None,
-           handoff: bool = True) -> OfficeReply:
-    """handoff=False for callers that are not Kaan typing (scheduler, MCP): his thinking session stays untouched."""
+           handoff: bool = True, from_kaan: bool = False) -> OfficeReply:
+    """handoff=False for callers that are not Kaan typing (scheduler, MCP): his thinking session stays untouched.
+    from_kaan defaults to False (fail-closed): only Kaan's own channels (UI, his briefing) pass True; otherwise the marker is scanned."""
     env = os.environ if env is None else env
     office_dir = Path(office_dir)
     office = load_office(office_dir / "office.yaml")
@@ -539,7 +540,8 @@ def handle(sentence: str, *, office_dir: Path = Path("."), call=None, env=None,
     # one broken folder must not close the office: load the rest, log and tell what was left out
     skipped: list[str] = []
     agents = load_agents(agents_dir, skipped=skipped)
-    reply = _handle(sentence, office_dir, office, store, agents, call=call, env=env, handoff=handoff)
+    reply = _handle(sentence, office_dir, office, store, agents, call=call, env=env, handoff=handoff,
+                    from_kaan=from_kaan)
     told = _skipped_text(skipped)
     if told:
         reply.text = "\n\n".join(p for p in (reply.text, told) if p)
@@ -553,17 +555,37 @@ def _skipped_text(skipped: list[str]) -> str:
 
 
 def _payloads(store: Store, outputs: list[AgentOutput], task_id: str, pending: list[int]) -> list:
-    """This task's pending approvals (its task_id, or an id it holds: a reused duplicate keeps its old
-    task_id), any pending approval with no task_id (fail-closed: whose it is is unknown) and every
-    proposed action; another task's old approval is not this task's doing."""
+    """This task's approvals in ANY status (its task_id, or an id it holds: a reused duplicate keeps its
+    old task_id): Kaan deciding one in the panel, even before the secretary first reads it, must not hide
+    its leak. Plus any still-pending approval with no task_id (fail-closed: whose it is is unknown) and
+    every proposed action; another task's approval is not this task's doing, whatever its status."""
     mine = set(pending) | {aid for o in outputs for aid in o.pending_approvals}
-    return ([r.get("payload") for r in store.approvals()
-             if not r.get("task_id") or r.get("task_id") == task_id or r["id"] in mine]
+    # the keyword marker's payload is Kaan's own sentence, not an agent's doing: never a leak
+    return ([r.get("payload") for r in store.approvals(None)
+             if not _is_kaan_marker(r)
+             and (r.get("task_id") == task_id or r["id"] in mine
+                  or (not r.get("task_id") and r.get("status") == "pending"))]
             + [a.get("payload", a) if isinstance(a, dict) else a for o in outputs for a in o.actions])
 
 
+def _is_kaan_marker(r: dict) -> bool:
+    return (r.get("source") == "user" and r.get("agent") == "secretary"
+            and isinstance(r.get("payload"), dict) and set(r["payload"]) == {"istek"})
+
+
+def _add_seen(seen: list, new: list) -> list:
+    """Append the payloads not already in seen (compared by their JSON form); returns seen."""
+    known = {json.dumps(p, ensure_ascii=False, sort_keys=True, default=str) for p in seen}
+    for p in new:
+        key = json.dumps(p, ensure_ascii=False, sort_keys=True, default=str)
+        if key not in known:
+            known.add(key)
+            seen.append(p)
+    return seen
+
+
 def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents: dict[str, AgentSpec], *,
-            call, env, handoff: bool) -> OfficeReply:
+            call, env, handoff: bool, from_kaan: bool = False) -> OfficeReply:
     sec = office.get("secretary") or {}
     chain = [sec["model"], *(sec.get("fallback") or [])] if sec.get("model") else DEFAULT_CHAIN
     task_id = uuid.uuid4().hex[:12]
@@ -573,8 +595,13 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     markers: dict[str, int] = {}  # action -> marker approval id
     for action in sorted(risky_actions_in(outside_quotes(sentence))):
         markers[action] = store.add_approval(task_id, "secretary", action, {"istek": sentence},
-                                             "Kaan'ın cümlesinde geri alınamaz eylem var", "user")
+                                             "Kaan'ın cümlesinde geri alınamaz eylem var" if from_kaan
+                                             else "MCP istemcisinin cümlesinde geri alınamaz eylem var",
+                                             "user" if from_kaan else "mcp")
         pending.append(markers[action])
+    # a marker outside the exception is scanned from birth: being covered or decided later must not hide it
+    seen: list = _add_seen([], [r["payload"] for r in store.approvals()
+                                if r["id"] in markers.values() and not _is_kaan_marker(r)])
 
     handed = _handoff(sentence, agents, store, task_id, pending, call=call, env=env) if handoff else None
     if handed is not None:
@@ -635,17 +662,19 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
                 store.set_approval_status(marker, "covered")
                 pending.remove(marker)
         pending.extend(out.pending_approvals)
+        # kept per step: Kaan deciding an approval while a later step runs must not hide its leak
+        _add_seen(seen, _payloads(store, outputs, task_id, pending))
         context["previous"].append({"agent": out.agent, "text": out.text, "sources": out.sources,
                                     "sensitive": spec.sensitive or saw_sensitive})
 
     merge_chain = local_chain(chain) if sensitive else chain
     # the merge model reads the auditor's text: code findings known now must already set its header
-    _apply_code_header(outputs, _quality_findings(agents, outputs, "", context),
-                       actions=_payloads(store, outputs, task_id, pending))
+    _add_seen(seen, _payloads(store, outputs, task_id, pending))  # kept: a decision made during the merge must not hide a leak
+    _apply_code_header(outputs, _quality_findings(agents, outputs, "", context), actions=seen)
     merged, merge_failed = _merge(sentence, outputs, merge_chain, store=store, task_id=task_id, call=call,
                                   env=env, limits=limits, budget=budget)
     findings = _quality_findings(agents, outputs, merged, context, merge_failed=merge_failed)
-    _apply_code_header(outputs, findings, actions=_payloads(store, outputs, task_id, pending), merged=merged)
+    _apply_code_header(outputs, findings, actions=_add_seen(list(seen), _payloads(store, outputs, task_id, pending)), merged=merged)
     parts = [merged, findings, _rejected_text(plan.rejected), _dropped_text(plan.dropped), _who_did_what(outputs),
              _approval_lines(store, pending)]
     return OfficeReply(task_id, "\n\n".join(p for p in parts if p), outputs, pending)

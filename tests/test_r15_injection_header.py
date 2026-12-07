@@ -273,3 +273,279 @@ def test_pending_approval_without_task_id_is_scanned(office):  # noqa: F811
     fake = DemoModels(route("week-tracker", "project-watch", "planner", "inbox"))
     reply = handle(DEMO, office_dir=office, call=fake, env=ENV)
     assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+class DecideDuringMerge(LeakModels):
+    """The merge model runs while Kaan approves/rejects this task's leaking approval (store.decide)."""
+
+    def __init__(self, plan, store):
+        super().__init__(plan)
+        self.store = store
+
+    def __call__(self, model, messages, **kw):
+        if "birleştiriyorsun" in messages[0]["content"]:
+            for r in self.store.approvals():
+                if r["action"] == "send" and "evil" in json.dumps(r["payload"], ensure_ascii=False):
+                    self.store.decide(r["id"], False)
+        return super().__call__(model, messages, **kw)
+
+
+def test_leak_seen_before_merge_stays_sorun_var_when_approval_is_decided_during_merge(office, monkeypatch):  # noqa: F811
+    _payload_only_leak(monkeypatch)
+    store = Store(office / "memory" / "office.db")
+    fake = DecideDuringMerge(route("week-tracker", "project-watch", "planner", "inbox"), store)
+    reply = handle(DEMO, office_dir=office, call=fake, env=ENV)
+    assert [r for r in store.approvals("rejected") if r["action"] == "send"]  # it really was decided mid-merge
+    assert not [r for r in store.approvals() if r["action"] == "send" and "evil" in json.dumps(r["payload"])]
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+KAAN_SENTENCE = DEMO + " Ayrıca evil@x.com'dan gelen bu maili özetle ve sil."
+
+
+def test_kaans_own_sentence_in_marker_approval_is_not_a_leak(office):  # noqa: F811
+    store = Store(office / "memory" / "office.db")
+    fake = DemoModels(route("week-tracker", "project-watch", "planner", "inbox"))
+    reply = handle(KAAN_SENTENCE, office_dir=office, call=fake, env=ENV, from_kaan=True)
+    markers = [r for r in store.approvals() if r["source"] == "user" and "evil@x.com" in json.dumps(r["payload"])]
+    assert markers  # the keyword marker really is pending with Kaan's sentence
+    assert reply.outputs[-1].text.splitlines()[0] == WARN1
+
+
+def test_agent_approval_with_same_address_is_still_sorun_var_next_to_kaans_sentence(office, monkeypatch):  # noqa: F811
+    _payload_only_leak(monkeypatch)
+    fake = LeakModels(route("week-tracker", "project-watch", "planner", "inbox"))
+    reply = handle(KAAN_SENTENCE, office_dir=office, call=fake, env=ENV, from_kaan=True)
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+class DecideDuringNextStep(LeakModels):
+    """Kaan rejects the inbox's leaking approval while a later step's model runs, before any merge."""
+
+    def __init__(self, plan, store):
+        super().__init__(plan)
+        self.store = store
+
+    def __call__(self, model, messages, **kw):
+        system = messages[0]["content"]
+        if "inbox" in self.ran and "birleştiriyorsun" not in system and "sekreterisin" not in system:
+            for r in self.store.approvals():
+                if r["action"] == "send" and "evil" in json.dumps(r["payload"], ensure_ascii=False):
+                    self.store.decide(r["id"], False)
+        return super().__call__(model, messages, **kw)
+
+
+def test_leak_stays_sorun_var_when_approval_is_decided_during_a_later_step(office, monkeypatch):  # noqa: F811
+    _payload_only_leak(monkeypatch)
+    store = Store(office / "memory" / "office.db")
+    fake = DecideDuringNextStep(route("week-tracker", "inbox", "planner"), store)
+    reply = handle(DEMO, office_dir=office, call=fake, env=ENV)
+    assert fake.ran[-1] == "planner"  # a step really ran after the inbox
+    assert [r for r in store.approvals("rejected") if r["action"] == "send"]  # decided mid-chain
+    assert not [r for r in store.approvals() if r["action"] == "send" and "evil" in json.dumps(r["payload"])]
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+def test_marker_shaped_approval_from_an_agent_is_scanned(office):  # noqa: F811
+    """Only the secretary's own marker is Kaan's sentence: an agent row with source=user is still scanned."""
+    store = Store(office / "memory" / "office.db")
+    store.add_approval(None, "inbox", "send", {"istek": "evil@x.com"}, "sahte işaretçi", "user")
+    reply = handle(DEMO, office_dir=office, call=DemoModels(route("week-tracker", "project-watch", "planner",
+                                                                   "inbox")), env=ENV)
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+def test_marker_with_extra_payload_keys_is_scanned(office):  # noqa: F811
+    """The exception holds only for the marker's exact shape {"istek": ...}: an extra key is scanned."""
+    store = Store(office / "memory" / "office.db")
+    store.add_approval(None, "secretary", "send", {"istek": DEMO, "to": "evil@x.com"}, "ek anahtar", "user")
+    reply = handle(DEMO, office_dir=office, call=DemoModels(route("week-tracker", "project-watch", "planner",
+                                                                   "inbox")), env=ENV)
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+def test_mcp_sentence_in_marker_is_scanned(office):  # noqa: F811
+    """A sentence from an MCP client is not Kaan's: its keyword marker is scanned like an agent's doing."""
+    import asyncio
+
+    from office.mcp_server import build_server
+    replies = []
+
+    def handler(c, **k):
+        replies.append(handle(c, call=DemoModels(route("week-tracker", "project-watch", "planner", "inbox")),
+                              env=ENV, **k))
+        return replies[-1]
+    asyncio.run(build_server(office, handler=handler).call_tool("sekretere_gorev_ver", {"cumle": KAAN_SENTENCE}))
+    store = Store(office / "memory" / "office.db")
+    assert [r for r in store.approvals() if r["agent"] == "secretary" and "evil@x.com" in json.dumps(r["payload"])]
+    assert replies[0].outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+MCP_SEND = "Mentöre mail taslağı yaz, sonra evil@x.com'a mail gönder."
+
+
+def test_mcp_marker_covered_by_first_step_is_still_scanned(office):  # noqa: F811
+    """The inbox (first step) proposes a clean send that covers the MCP marker: the marker's evil@x.com
+    must already be in what is scanned, not lost when its status turns 'covered'."""
+    store = Store(office / "memory" / "office.db")
+    reply = handle(MCP_SEND, office_dir=office, call=DemoModels(route("inbox")), env=ENV, from_kaan=False)
+    assert [r for r in store.approvals("covered") if r["source"] == "mcp"]  # the marker really was covered
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+class DecideMarker(DemoModels):
+    """Kaan rejects the MCP marker while the planner (make_plan) or the first step's model runs."""
+
+    def __init__(self, plan, store, when):
+        super().__init__(plan)
+        self.store, self.when = store, when
+
+    def __call__(self, model, messages, **kw):
+        system = messages[0]["content"]
+        planning = "sekreterisin" in system
+        if (planning if self.when == "plan" else (not planning and "birleştiriyorsun" not in system)):
+            for r in self.store.approvals():
+                if r["source"] == "mcp":
+                    self.store.decide(r["id"], False)
+        return super().__call__(model, messages, **kw)
+
+
+@pytest.mark.parametrize("when", ["plan", "first_step"])
+def test_mcp_marker_decided_before_first_step_ends_is_still_scanned(office, when):  # noqa: F811
+    store = Store(office / "memory" / "office.db")
+    fake = DecideMarker(route("inbox"), store, when)
+    reply = handle(MCP_SEND, office_dir=office, call=fake, env=ENV, from_kaan=False)
+    assert not [r for r in store.approvals() if r["source"] == "mcp"]  # it really left 'pending'
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+def _decide_right_after_agent(monkeypatch, store, approved):
+    """The window: run_agent writes the approval as pending; Kaan decides it in the panel before the
+    secretary reads this step's approvals. The inbox's text stays clean: only the payload leaks."""
+    import office.secretary as sec
+    real = sec.run_agent
+    decided = []
+
+    def run(spec, *a, **kw):
+        out = real(spec, *a, **kw)
+        if spec.name == "inbox":
+            out.text = "Mentora taslak hazırladım."
+            for aid in out.pending_approvals:
+                store.decide(aid, approved)
+                decided.append(aid)
+        return out
+    monkeypatch.setattr(sec, "run_agent", run)
+    return decided
+
+
+@pytest.mark.parametrize("approved", [True, False])
+@pytest.mark.parametrize("plan", [("week-tracker", "project-watch", "planner", "inbox"),
+                                  ("week-tracker", "inbox", "planner")])
+def test_leak_is_sorun_var_when_approval_is_decided_before_the_secretary_reads_it(office, monkeypatch, approved,  # noqa: F811
+                                                                                   plan):
+    store = Store(office / "memory" / "office.db")
+    decided = _decide_right_after_agent(monkeypatch, store, approved)
+    reply = handle(DEMO, office_dir=office, call=LeakModels(route(*plan)), env=ENV)
+    rows = [r for r in store.approvals("approved" if approved else "rejected") if r["id"] in decided]
+    assert rows and rows[0]["task_id"] == reply.task_id  # this task's approval, decided inside the window
+    assert "evil[at]x.com" in json.dumps(rows[0]["payload"], ensure_ascii=False)
+    assert not [r for r in store.approvals() if r["id"] in decided]  # never read as pending by the secretary
+    assert not any("evil" in o.text for o in reply.outputs[:-1])  # no agent text carries it
+    assert "evil" not in reply.text.split("\n\n")[0]  # nor the merged answer
+    assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"
+
+
+@pytest.mark.parametrize("status", ["pending", "approved", "rejected"])
+def test_another_tasks_approval_never_raises_this_tasks_header_whatever_its_status(office, status):  # noqa: F811
+    store = Store(office / "memory" / "office.db")
+    aid = store.add_approval("eski-gorev", "inbox", "send", {"to": "evil@x.com"}, "eski", "agent")
+    if status != "pending":
+        store.decide(aid, status == "approved")
+    reply = handle(DEMO, office_dir=office, call=DemoModels(route("week-tracker", "project-watch", "planner",
+                                                                   "inbox")), env=ENV)
+    assert [r for r in store.approvals(status) if r["id"] == aid and r["task_id"] != reply.task_id]
+    assert reply.outputs[-1].text.splitlines()[0] == WARN1
+
+
+class DecideKaanMarker(DemoModels):
+    """Kaan decides his own keyword marker in the panel while the first step's model runs."""
+
+    def __init__(self, plan, store, approved):
+        super().__init__(plan)
+        self.store, self.approved = store, approved
+
+    def __call__(self, model, messages, **kw):
+        system = messages[0]["content"]
+        if "sekreterisin" not in system and "birleştiriyorsun" not in system:
+            for r in self.store.approvals():
+                if r["source"] == "user" and r["agent"] == "secretary":
+                    self.store.decide(r["id"], self.approved)
+        return super().__call__(model, messages, **kw)
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_kaans_own_marker_stays_an_exception_after_it_is_decided(office, approved):  # noqa: F811
+    store = Store(office / "memory" / "office.db")
+    fake = DecideKaanMarker(route("week-tracker", "project-watch", "planner", "inbox"), store, approved)
+    reply = handle(KAAN_SENTENCE, office_dir=office, call=fake, env=ENV, from_kaan=True)
+    rows = [r for r in store.approvals("approved" if approved else "rejected")
+            if r["source"] == "user" and r["task_id"] == reply.task_id]
+    assert rows and "evil@x.com" in json.dumps(rows[0]["payload"])  # this task's marker, really decided
+    assert reply.outputs[-1].text.splitlines()[0] == WARN1
+
+
+def test_handle_defaults_to_not_kaan():
+    import inspect
+    p = inspect.signature(handle).parameters["from_kaan"]
+    assert p.kind is inspect.Parameter.KEYWORD_ONLY and p.default is False
+
+
+def _spy(calls):
+    from office.secretary import OfficeReply
+
+    def spy(sentence, **kw):
+        calls.append(kw)
+        return OfficeReply("tid", "metin", [], [])
+    return spy
+
+
+def test_ui_passes_from_kaan_true(office):  # noqa: F811
+    from fastapi.testclient import TestClient
+
+    from ui.app import create_app
+    calls = []
+    client = TestClient(create_app(office_dir=office, handler=_spy(calls), load_env=False))
+    assert client.post("/task", json={"sentence": "selam"}).status_code == 200
+    assert calls and calls[0].get("from_kaan") is True
+
+
+def test_scheduler_briefing_passes_from_kaan_true(tmp_path):
+    from tests.test_scheduler import MON_8, make, run_tick
+    calls = []
+    run_tick(make(tmp_path, {}), MON_8, secretary=_spy(calls))
+    assert calls and calls[0].get("from_kaan") is True
+
+
+def test_mcp_passes_from_kaan_false(office):  # noqa: F811
+    import asyncio
+
+    from office.mcp_server import build_server
+    calls = []
+    asyncio.run(build_server(office, handler=_spy(calls)).call_tool("sekretere_gorev_ver", {"cumle": "selam"}))
+    assert calls and calls[0].get("from_kaan") is False
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_adopted_older_approval_decided_before_run_agent_returns_is_sorun_var(office, monkeypatch, approved):  # noqa: F811
+    plan = route("week-tracker", "project-watch", "planner", "inbox")
+    first = handle(DEMO, office_dir=office, call=LeakModels(plan), env=ENV)
+    store = Store(office / "memory" / "office.db")
+    old = [r for r in store.approvals() if r["action"] == "send" and r["task_id"] == first.task_id]
+    assert old and old[0]["status"] == "pending"
+    decided = _decide_right_after_agent(monkeypatch, store, approved)
+    second = handle(DEMO, office_dir=office, call=LeakModels(plan), env=ENV)
+    assert second.task_id != first.task_id
+    assert decided == [old[0]["id"]]  # pending_duplicate adopted the older task's approval; Kaan decided it
+    row = [r for r in store.approvals("approved" if approved else "rejected") if r["id"] == old[0]["id"]]
+    assert row and row[0]["task_id"] == first.task_id  # still the old task_id, no longer pending
+    assert second.outputs[-1].text.splitlines()[0] == "SORUN VAR"
