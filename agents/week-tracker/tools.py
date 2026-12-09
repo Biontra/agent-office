@@ -75,6 +75,19 @@ def extract_deadlines(text: str, year: int | None = None) -> list[dict]:
     return found
 
 
+RULE_WORDS = re.compile(r"en az|farklı gün|gece|at least|minimum", re.I)
+SAMPLE_NOTE = ("ÖRNEK VERİ: WEEK_PDF_DIR ayarlı değil; aşağıdaki görev belgesi sahte örnektir, "
+               "kullanıcının gerçek haftası değil.")
+
+
+def commit_rule_lines(text: str, limit: int = 6) -> list[str]:
+    """Lines of the whole sheet that state the commit rule ("En az 6 commit, 3 farklı gün ...")."""
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in text.splitlines()]
+    found = [ln for ln in lines if re.search(r"commit", ln, re.I) and re.search(r"\d", ln)]
+    # the rule itself ("en az", "farklı gün", "gece") goes first, so the limit only cuts other commit lines
+    return sorted(found, key=lambda ln: not RULE_WORDS.search(ln))[:limit]
+
+
 def _upper_tr(text: str) -> str:
     return text.replace("i", "İ").replace("ı", "I").upper()
 
@@ -125,9 +138,11 @@ def gather(task: str, context: dict) -> dict[str, str]:
     out: dict[str, str] = {}
     today = _today(context)
     year = context.get("year") or today.year
-    week_dir = Path(os.path.expanduser(str(_setting(context, "week_dir", "WEEK_PDF_DIR")
-                                           or REPO_ROOT / "examples" / "week")))
+    setting = _setting(context, "week_dir", "WEEK_PDF_DIR")
+    week_dir = Path(os.path.expanduser(str(setting or REPO_ROOT / "examples" / "week")))
     out["bugun"] = today.isoformat()
+    if not setting:  # the sample sheet may be shown, but never as the user's own week
+        out["veri_kaynagi"] = SAMPLE_NOTE
     if not week_dir.is_dir():
         out["gorev"] = f"okunamadı: {week_dir} yok"
         out["_skip_model"] = "1"  # no sheet: the model only guessed dates; the answer is this sentence
@@ -142,7 +157,12 @@ def gather(task: str, context: dict) -> dict[str, str]:
             except Exception as exc:
                 out[f"gorev:{path.name}"] = f"okunamadı: {path.name}: {exc}"
                 continue
-            out[f"gorev:{path.name}"] = text[:MAX_CHARS]
+            out[f"gorev:{path.name}"] = text[:MAX_CHARS] + (
+                f"\n[kesildi: {len(text) - MAX_CHARS} karakter; commit kuralı satırları ayrıca `commit_kurali_kaynakta` kaynağında]"
+                if len(text) > MAX_CHARS else "")
+            rules = commit_rule_lines(text)
+            if rules:  # found by code over the whole sheet, so the cut above cannot hide it
+                out["commit_kurali_kaynakta"] = "\n".join(rules)
             deadlines = extract_deadlines(text, year=year)
         out["tarihler"] = "\n".join(deadline_line(d, today) for d in deadlines) or "tarih bulunamadı"
         final = [d for d in deadlines if _upper_tr(d["label"]) == "TESLİM"]  # exact name: "ARA TESLİM" is another one
@@ -157,9 +177,17 @@ def gather(task: str, context: dict) -> dict[str, str]:
                                     f"{r['night_commits']} gece commiti; kural {'tamam' if r['ok'] else 'TAMAM DEĞİL'}")
         except Exception as exc:
             out["commit_kurali"] = f"okunamadı: {exc}"
+    else:
+        out["commit_kurali"] = "atlandı: WEEK_REPO tanımlı değil, commit sayımı yapılmadı (sayı bilinmiyor)"
     if out.get("_skip_model"):
         lines = [f"{out['gorev']}; görevler ve teslim tarihleri bilinmiyor."]
         if "commit_kurali" in out:
             lines.append(f"Commit kuralı: {out['commit_kurali']}")
         out["_metin"] = "\n".join(lines)
     return out
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    sample = str(sources.get("veri_kaynagi") or "").strip()
+    if sample and not out.text.startswith(sample):
+        out.text = f"{sample}\n\n{out.text}"

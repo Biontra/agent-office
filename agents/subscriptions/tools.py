@@ -162,6 +162,9 @@ def after_run(out, sources: dict, context: dict) -> None:
         note = str(sources.get(key) or "").strip()
         if note.startswith("okunamadı:") and note not in out.text:
             out.text = f"{out.text}\n\n{note}"
+    sample = str(sources.get("veri_kaynagi") or "").strip()
+    if sample and not out.text.startswith(sample):
+        out.text = f"{sample}\n\n{out.text}"
 
 
 def has_news(sources: dict) -> bool:
@@ -210,11 +213,18 @@ def unreadable(reason: str) -> dict[str, str]:
 
 def gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
+    sample = [name for name, key in (("ekstre", "STATEMENT_DIR"), ("fatura", "INBOX_DIR")) if not env.get(key)]
     folder = Path(env.get("STATEMENT_DIR") or REPO_ROOT / "examples" / "statement")
     if not folder.is_dir():
         return unreadable(f"ekstre klasörü yok ({folder}); abonelikler ve faturalar bilinmiyor")
     try:
-        return _gather(context, env, folder)
+        out = _gather(context, env, folder)
+        if sample:  # sample data may be shown, but never as the user's own: the answer is labelled
+            # the label names only the part that is sample: a real statement with sample invoices is still real
+            what = {"ekstre": ("STATEMENT_DIR", "abonelikler"), "fatura": ("INBOX_DIR", "faturalar")}
+            out["veri_kaynagi"] = ("ÖRNEK VERİ: " + ", ".join(f"{what[n][0]} boş, {what[n][1]}" for n in sample)
+                                   + " sahte örneklerdir, kullanıcının gerçek verisi değil.")
+        return out
     except Exception as exc:
         return unreadable(f"{type(exc).__name__}: {exc}")
 

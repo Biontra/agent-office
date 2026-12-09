@@ -110,3 +110,18 @@ def fx_ag_yok(monkeypatch, tmp_path):
     monkeypatch.setattr(fx, "fetch_xml", _yok)
     monkeypatch.setattr(fx, "DISK_PATH", tmp_path / "fx_son_kur.json")
     fx._CACHE.clear()
+
+
+# Kullanıcının .env / kabuk ortamındaki kişisel klasör ve ikili anahtarları testlere sızmasın.
+# .env, ui/app.py create_app (load_dotenv) ile os.environ'a yazılır; test kendi değerini setenv ile verir.
+_KISISEL_ANAHTARLAR = (
+    "WHISPER_BIN", "WHISPER_MODEL", "FFMPEG_BIN", "COURSE_DIR", "COURSE_DB", "COURSES_FILE",
+    "PHYSICS_DIR", "RECORDINGS_DIR", "WEEK_PDF_DIR", "OFFICE_REPOS", "VIDEO_DIR",
+    "STATEMENT_DIR", "INBOX_DIR", "CALENDAR_ICS", "OFFICE_ALLOWED_RECIPIENTS",
+)
+
+
+@pytest.fixture(autouse=True)
+def kisisel_ortam_yalitimi(monkeypatch):
+    for anahtar in _KISISEL_ANAHTARLAR:
+        monkeypatch.delenv(anahtar, raising=False)

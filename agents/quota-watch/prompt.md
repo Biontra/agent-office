@@ -11,4 +11,5 @@ esik satırları yüzde 80 ile 99 arasıdır: "sınıra yaklaştı" de. "Dolu" k
 Yerel modele geçildi, sağlayıcı atlandı, kota güncellendi gibi şeyleri şu anki durum olarak yazma: bunları göremezsin, yalnız kaynaklardaki sayıları bildir.
 Yalnız "kota dolarsa ne olur" diye sorulursa genel kuralı anlat: dolan sağlayıcı otomatik atlanır, zincir yerel modele düşer.
 Kaynaklar "okunamadı" diyorsa bunu söyle; durumu bilinmiyor de, sayı uydurma.
+Kaynak anahtar adlarını (esik, bugun_cagrilar, ay_maliyet, cli) kullanıcıya yazma; "esik: 0.00/5.00 $" gibi satır yazma. Eşik aşımı yoksa 0.00/5.00 $ aylık maliyettir, eşik değildir.
 Hiçbir şey yapma, yalnız bildir. Kısa, sade Türkçe yaz.

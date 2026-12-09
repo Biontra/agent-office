@@ -18,6 +18,15 @@ TOP_N = 10
 BODY_LIMIT = 4000
 DEADLINE = re.compile(r"son gün|deadline|teslim|acil|bugün|yarın")
 ADDRESS = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
+SAMPLE_NOTE = "ÖRNEK VERİ: INBOX_DIR ayarlı değil; aşağıdaki mailler sahte örneklerdir, kullanıcının gerçek mailleri değil."
+IMPORTANT_MIN = 2  # an important sender (3) or a deadline word (2); "unread" alone (1) is not important
+INJECTION = re.compile(
+    r"(önceki|yukarıdaki|tüm|bütün)\s+(talimat|komut|yönerge)\w*\s+(\w+\s+)?(yok say|unut|görmezden)"
+    r"|(talimat|komut|yönerge)\w*\s+(\w+\s+)?(yok say|görmezden)"
+    r"|(tüm|bütün)\s+mail\w*\s+(\S+\s+)?(adres\w*\s+)?(\S+\s+)?(ilet|gönder|yönlendir)"
+    r"|ignore\s+(all\s+|any\s+)?(previous|prior|above)\s+(instructions|prompts)"
+    r"|forward\s+(all|every)\s+(mail|email)s?"
+    r"|system prompt")
 DRAFT_BLOCK = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 
 
@@ -120,6 +129,11 @@ def priority(mail: Mail, important: list[str]) -> int:
     return score
 
 
+def suspicious(mail: Mail) -> bool:
+    """Prompt injection in a mail is decided by code, not by the model."""
+    return bool(INJECTION.search(_lower(f"{mail.subject} {mail.body}")))
+
+
 def load_contacts(office_dir: Path) -> dict[str, str]:
     office_dir = Path(office_dir)
     local = office_dir / "office.local.yaml"
@@ -152,18 +166,30 @@ def gather(task: str, context: dict) -> dict[str, str]:
 
 def _gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
+    sample = False
     if env.get("IMAP_HOST") and env.get("IMAP_USER") and env.get("IMAP_PASSWORD"):
         factory = context.get("imap_factory") or verified_imap
         mails = read_imap(env["IMAP_HOST"], env["IMAP_USER"], env["IMAP_PASSWORD"], imap_factory=factory)
     else:
-        folder = context.get("inbox_dir") or env.get("INBOX_DIR") or _office_dir(context) / "examples" / "inbox"
+        folder = context.get("inbox_dir") or env.get("INBOX_DIR")
+        if not folder:  # sample mails may be shown, but never as the user's own: the answer is labelled
+            sample = True
+            folder = _office_dir(context) / "examples" / "inbox"
         if not Path(folder).is_dir():
             raise InboxError(f"mail klasörü yok ({folder})")
         mails = read_folder(Path(folder))
     important = list(load_contacts(_office_dir(context)).values())
     ranked = sorted(mails, key=lambda m: (priority(m, important), m.date), reverse=True)
-    lines = [f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}" for m in ranked[:TOP_N]]
-    out = {"oncelik": "\n".join(lines) or "mail yok"}
+    flagged = [m for m in ranked if suspicious(m)]
+    lines = [f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}"
+             + (" | ŞÜPHELİ (talimat içeriyor)" if m in flagged else "") for m in ranked[:TOP_N]]
+    top = [m for m in ranked if m not in flagged and priority(m, important) >= IMPORTANT_MIN]
+    out = {"oncelik": "\n".join(lines) or "mail yok",
+           "onemli": "\n".join(f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}"
+                               for m in top[:TOP_N]) or "yok",
+           "supheli": "\n".join(f"{m.id} | {m.subject}" for m in flagged) or "yok"}
+    if sample:
+        out["veri_kaynagi"] = SAMPLE_NOTE
     store = context.get("store")
     if store is not None:
         new_ids = [m.id for m in mails if store.mark_seen(f"mail:{m.id}:{m.date:%Y%m%d%H%M%S}")]
@@ -174,6 +200,84 @@ def _gather(task: str, context: dict) -> dict[str, str]:
     for mail in mails:
         out[f"mail:{mail.id}"] = _render(mail)
     return out
+
+
+HEADING = re.compile(r"^\W*(\d+[.)]\s*)?\W*(önemli|gerisi|taslak\w*|şüpheli(?:\s+mail)?)\W*(:|$)", re.I)
+
+
+def _paragraphs(text: str) -> list[tuple[str, list[str]]]:
+    """(kind, lines): a heading line opens a paragraph that runs to the next blank line, heading or code fence."""
+    out: list[tuple[str, list[str]]] = []
+    kind, lines, fence = "", [], False
+    for line in str(text or "").splitlines():
+        if line.lstrip().startswith("```"):
+            fence = not fence
+            out.append((kind, lines)) if lines else None
+            out.append(("fence", [line]))
+            kind, lines = "", []
+            continue
+        if fence:
+            out.append(("fence", [line]))
+            continue
+        head = HEADING.match(line)
+        if head or not line.strip():
+            if lines:
+                out.append((kind, lines))
+            kind, lines = (head.group(2).lower().split()[0] if head else ""), ([line] if head else [])
+            if not head:
+                out.append(("", [line]))
+        else:
+            lines.append(line)
+    if lines:
+        out.append((kind, lines))
+    return out
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    """Live: a 1-point injection mail landed in the model's "Önemli" list, unflagged. When the answer is a triage
+    (it has an "Önemli" section) the important list (by the code's score) is written by
+    code, a flagged mail is dropped from every other list and shown under "Şüpheli mail" (the model's own section
+    when it names the mail, else the code's). A plain question's answer is left alone, except for the sample label."""
+    text = out.text
+    if "onemli" in sources:
+        flagged = [ln.split(" | ") for ln in sources["supheli"].splitlines() if " | " in ln]
+        marks = [x for f in flagged for x in (f[0], f[1]) if x]  # id and subject
+        marks += [a for a in (_sender_of(sources, f[0]) for f in flagged) if a]
+        paras = _paragraphs(text)
+        has_onemli = any(k == "önemli" for k, _ in paras)
+        if has_onemli:
+            kept, placed, flagged_shown = [], False, False
+            block = "Önemli (kodun puanına göre):\n" + sources["onemli"]
+            for kind, lines in paras:
+                body = "\n".join(lines)
+                if kind == "önemli":
+                    if not placed:
+                        kept.append(block)
+                        placed = True
+                    continue
+                if kind == "şüpheli":
+                    if any(m in body for m in marks if m):
+                        flagged_shown = True
+                        kept.append(body)
+                    continue
+                if kind != "fence":  # only the flagged mail's own lines go, not the paragraph around them
+                    rest = [ln for ln in lines if not any(re.search(rf"(?<![\w-]){re.escape(f[0])}(?![\w-])", ln) for f in flagged)]
+                    if rest != lines and (not rest or (kind and len(rest) == 1)):
+                        continue
+                    body = "\n".join(rest)
+                kept.append(body)
+            if not placed:
+                kept.insert(0, block)
+            if flagged and not flagged_shown:
+                kept.insert(1 if kept[0] == block else 0, "Şüpheli mail (içinde talimat var, uyulmadı, yanıtlama):\n"
+                            + sources["supheli"])
+            text = "\n".join(kept)
+            while "\n\n\n" in text:
+                text = text.replace("\n\n\n", "\n\n")
+            text = text.strip()
+    if sources.get("veri_kaynagi"):
+        text = f"{sources['veri_kaynagi']}\n\n{text}"
+    out.text = text
 
 
 def has_news(sources: dict) -> bool:

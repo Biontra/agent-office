@@ -44,6 +44,8 @@ def silences(path: Path, *, run=subprocess.run, noise_db: int = -35, min_seconds
         if m and start is not None:
             out.append((start, float(m.group(1))))
             start = None
+    if proc.returncode != 0 and not out:  # a failed run that printed no silence at all is not "no silence"
+        raise RuntimeError(f"ffmpeg çıkış kodu {proc.returncode}: {(proc.stderr or '').strip()[-200:]}")
     return out
 
 
@@ -146,7 +148,7 @@ def gather(task: str, context: dict) -> dict[str, str]:
         text = str(data.get("text") or "")
         if len(text) > MAX_CHARS:
             text = text[:MAX_CHARS] + f"[kesildi: {len(text) - MAX_CHARS} karakter]"
-        out["metin"] = text
+        out["metin"] = text if text.strip() else "okunamadı: döküm boş (whisper metin döndürmedi)"
     except Exception as exc:
         out["metin"] = f"okunamadı: {exc}"
     out["kesimler_json"] = json.dumps([list(c) for c in cut_list(found, fillers, duration)])
@@ -177,3 +179,30 @@ def actions(text: str, sources: dict, context: dict) -> list[dict]:
     if not cuts or path is None:
         return []
     return [{"action": "video_cut", "payload": {"input": str(path), "cuts": cuts}}]
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    """Live: Whisper failed ("okunamadı: ...") and the model still invented a topic. Without a transcript the
+    answer is written by code from the cut list: no topic, and the filler-word cuts are known to be missing."""
+    sil = str(sources.get("sessizlik") or "")
+    sil_note = f"Sessizlik okunamadı ({sil[len('okunamadı:'):].strip()}); sessizlik kesimleri eksik." \
+        if sil.startswith("okunamadı") else ""
+    if not str(sources.get("metin") or "").startswith("okunamadı"):
+        if sil_note and sil_note not in out.text:
+            out.text = f"{out.text}\n\n{sil_note}"
+        return
+    try:
+        cuts = json.loads(sources.get("kesimler_json") or "[]")
+    except json.JSONDecodeError:
+        cuts = []
+    total = sum(max(0.0, end - start) for start, end in cuts)
+    lines = [f"Döküm okunamadı ({str(sources['metin'])[len('okunamadı:'):].strip() or 'neden belirsiz'}); "
+             "videonun konusu söylenemez.",
+             "Dolgu sözcük (eee, ıı, şey, yani) kesimleri hesaplanamadı; kesim listesi yalnız sessizliklerden oluşuyor."]
+    if sil_note:
+        lines[1] = "Dolgu sözcük (eee, ıı, şey, yani) kesimleri hesaplanamadı."
+        lines.append(sil_note)
+    lines.append(f"{len(cuts)} kesim, toplam {total:.1f} sn atılacak." if cuts
+                 else "Kesim yok." if sil_note else "Sessizlik kesimi yok.")
+    lines.append("Kesimi ben yapmam; onaylanırsa yeni bir dosyaya yapılır, özgün video değişmez.")
+    out.text = "\n".join(lines)

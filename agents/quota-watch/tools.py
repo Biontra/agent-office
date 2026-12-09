@@ -57,6 +57,28 @@ def gather(task: str, context: dict) -> dict[str, str]:
     }
 
 
+# the source key names are ours (esik, bugun_cagrilar, ay_maliyet, cli): a user never reads them
+RAW_LABEL = {"esik": "Eşik", "bugun_cagrilar": "Bugün", "ay_maliyet": "Aylık maliyet", "cli": "Kullanım"}
+# a key line in any list/bold dress: "esik:", "- esik:", "**esik**:", "* **esik:**"
+RAW_LINE = re.compile(r"^(\s*(?:[-*+•]\s+)?)(?:\*\*|__)?(esik|bugun_cagrilar|ay_maliyet|cli)(?:\*\*|__)?\s*:"
+                      r"(?:\*\*|__)?\s*(.*)$", re.I)
+
+
+def clean_raw_keys(text: str, sources: dict) -> str:
+    """`esik: 0.00/5.00 $` was the monthly cost under the threshold's name. A key line whose source is empty is
+    dropped (no threshold crossed, so there is no such line); the others lose the raw key for a plain label."""
+    lines = []
+    for line in str(text or "").splitlines():
+        m = RAW_LINE.match(line)
+        if m is None:
+            lines.append(line)
+        elif m.group(2).lower() == "esik" and not str(sources.get("esik") or "").strip():
+            continue
+        else:
+            lines.append(f"{m.group(1)}{RAW_LABEL[m.group(2).lower()]}: {m.group(3)}".rstrip())
+    return "\n".join(lines)
+
+
 PERCENT = re.compile(r"\(%(\d+)\)")
 # what only a full quota allows the model to say; the router's switch is not something it can see
 FULL_CLAIM = re.compile(r"\bdolu\b|\bdoldu\b|\bdolmuş\b|\bgeçildi\b|\bdüşüldü\b|\batlandı\b"
@@ -119,6 +141,10 @@ def after_run(out, sources: dict, context: dict) -> None:
     code's own summary. Negations ("dolu değil") and the general rule ("dolarsa ...") are left alone."""
     if sources.get("esik") is None:
         return
+    cleaned = clean_raw_keys(out.text, sources)
+    if cleaned != str(out.text or ""):  # recorded only when a line really changed
+        out.errors.append("model ham kaynak anahtarı yazdı (esik/ay_maliyet...); satırlar kodca düzeltildi")
+        out.text = cleaned
     bad = wrong_full_claims(out.text, sources)
     if not bad:
         return
