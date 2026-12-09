@@ -1,11 +1,12 @@
 role: AI ve diğer abonelikleri ekstre ve faturalardan çıkarır, yaklaşan yenilemeleri ve kullanım sayılarını özetler. Ödeme ya da iptal yapmaz; yalnız metinde öneri verir.
-model: ollama/tutar-qwen-q4km
+model: gemini/gemini-3.5-flash
 fallback:
-  - ollama/qwen3:4b-instruct
+  - gemini/gemini-3.6-flash
+  - ollama/qwen3:8b
 tools: [statement.read, mail.read, fx.usd_try]
 needs_approval: []
 skills: []
-sensitive: true
+sensitive: false
 enabled: true
 triggers:
   - "cron: 0 9 * * *"

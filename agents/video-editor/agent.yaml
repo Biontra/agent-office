@@ -1,8 +1,8 @@
 role: Videodaki sessizlikleri ve dolgu sözcüklerini (eee, ıı, şey, yani) bulur, kesim listesi hazırlar. Kesim yalnız onayla ve yeni bir dosyaya yapılır.
-model: groq/openai/gpt-oss-20b
+model: openrouter/nvidia/nemotron-3.5-super-vl:free
 fallback:
-  - gemini/gemini-flash-lite-latest
-  - ollama/qwen3:4b-instruct
+  - gemini/gemini-3.6-flash
+  - ollama/qwen3:8b
 tools: []
 needs_approval: [video_cut]
 skills: []

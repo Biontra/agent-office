@@ -90,10 +90,12 @@ def test_quota_watch_without_store_reports_unreadable_without_model(store):
 
 # --- 2) inbox modeli -------------------------------------------------------------------------------
 
-def test_inbox_model_is_local_and_stronger_than_3b():
+def test_inbox_model_is_strong_cloud_with_local_last_ring():
+    # 9 Ara karari: mail zaten Google'da, sensitive kalkti; ana model guclu bulut, yerel son halka 8b (4b/3b yok)
     spec = AGENTS["inbox"]
-    assert spec.sensitive and all(m.startswith("ollama/") for m in spec.chain)
-    assert "llama3.2:3b" not in spec.model and "3b" not in spec.model.lower()
+    assert not spec.sensitive and spec.model == "gemini/gemini-3.5-flash"
+    assert spec.chain[-1] == "ollama/qwen3:8b" and not any(m.startswith("ollama/") for m in spec.chain[:-1])
+    assert not any(t in m for m in spec.chain for t in (":4b", ":3b", "3b-", "4b-"))
 
 
 # --- 3) quality-gate -------------------------------------------------------------------------------

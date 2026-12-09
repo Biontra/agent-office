@@ -38,7 +38,7 @@ BILINEN_CONTEXT = {"env", "sources", "store", "previous", "allowed_recipients", 
 KORUNAN_ENV = {k for ks in PROVIDER_KEYS.values() for k in ks} | {"OLLAMA_HOST", "OFFICE_MONTHLY_BUDGET_USD"}
 _SIR_AD = re.compile(r"(?i)key|token|secret|password|passwd|pwd|credential")
 ALANLAR = ["id", "gecti", "eksik_icermeli", "yasak_bulunan", "soru_sayisi", "sure_sn", "durum", "hata",
-           "cikti_ilk_300"]
+           "cikti_ilk_300", "model"]
 
 
 def guvenli_db_yolu(yol) -> Path:
@@ -383,6 +383,7 @@ def _ajan_kos(spec, gorevler, *, store, call, kuru, kok) -> list[dict]:
 
 def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
     son_hata = {}
+    cevaplayan = {"m": ""}
 
     def sarmal(**kw):
         if call is None:
@@ -392,7 +393,9 @@ def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
             fn = call
         cagri_sayisi[0] += 1
         try:
-            return fn(**kw)
+            sonuc = fn(**kw)
+            cevaplayan["m"] = kw.get("model", "")  # complete() ilk başarılı çağrıda döner: son başarılı model cevabı verendir
+            return sonuc
         except Exception as exc:
             son_hata["e"] = exc
             raise
@@ -433,7 +436,8 @@ def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
     if durum == "ok" and cagri_sayisi[0] == 0:
         durum = "model-yok"  # yalnız kod yolu çalıştı (ör. _skip_model): modeli ölçmez, kaldı sayılmaz
     return {"id": g["id"], **p, "sure_sn": round(time.monotonic() - t0, 2), "durum": durum,
-            "hata": hata, "cikti": cikti, "model_cagrisi": cagri_sayisi[0], "olcmuyor": False,
+            "hata": hata, "cikti": cikti, "model_cagrisi": cagri_sayisi[0], "model": cevaplayan["m"],
+            "olcmuyor": False,
             "canlida_atlanir": canlida_atlanir}
 
 
@@ -476,7 +480,7 @@ def yaz(sonuclar, ad, klasor, zaman):
         w = csv.DictWriter(f, fieldnames=ALANLAR)
         w.writeheader()
         for s in sonuclar:
-            w.writerow({**{k: s[k] for k in ALANLAR if k != "cikti_ilk_300"},
+            w.writerow({**{k: s.get(k, "") for k in ALANLAR if k != "cikti_ilk_300"},
                         "eksik_icermeli": "; ".join(s["eksik_icermeli"]),
                         "yasak_bulunan": "; ".join(s["yasak_bulunan"]),
                         "cikti_ilk_300": s["cikti"][:300]})

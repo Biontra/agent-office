@@ -2,7 +2,7 @@
 
 **What it does:** Counts today's calls per provider (from the trace log), this month's cost, and the Claude/Codex token counters (numbers only). Reports every provider or the monthly budget that passed 80% of its limit, for example `openrouter: 41/50 istek (%82)`. Changes nothing.
 
-**Model:** `ollama/qwen3:4b-instruct` (fallback `gemini/gemini-flash-lite-latest`). Why: the numbers are computed in code; the model only writes one short Turkish paragraph. Local first, so a spent cloud quota cannot stop it.
+**Model:** `cohere/command-a-plus-05-2026` (fallback `gemini/gemini-3.6-flash` -> `ollama/qwen3:8b`). Why: the numbers are computed in code; the model only writes one short Turkish paragraph.
 
 **Tools:** none outside the office: `office/usage.py` (trace log, local Claude/Codex session files).
 

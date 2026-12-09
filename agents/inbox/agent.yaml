@@ -1,11 +1,12 @@
 role: Gelen kutusunu okur, mailleri kodla önceliklendirir ve kullanıcının üslubuyla yanıt taslağı hazırlar. Mail göndermez; taslak yalnız onayla outbox'a düşer.
-model: ollama/qwen3:8b
+model: gemini/gemini-3.5-flash
 fallback:
-  - ollama/qwen3:4b-instruct
+  - gemini/gemini-3.6-flash
+  - ollama/qwen3:8b
 tools: [mail.read]
 needs_approval: [send]
 skills: [mail-uslubu]
-sensitive: true
+sensitive: false
 enabled: true
 triggers:
   - "event: new_file:${INBOX_DIR:-examples/inbox}"

@@ -2,7 +2,7 @@ role: Fizik fikrini hocan gibi sorgular, cevabı vermez; iddia hep kullanıcın�
 model: gemini/gemini-3.5-flash
 fallback:
   - groq/openai/gpt-oss-120b
-  - ollama/qwen3:4b-instruct
+  - ollama/qwen3:8b
 tools: [fetch.fetch]
 needs_approval: []
 skills: [sokratik-sorgu]

@@ -23,8 +23,8 @@ from office.store import Store
 from office.usage import code_usage
 
 FIXED_QUESTION = "Bunu nasıl ayıracağımı çıkaramadım. Biraz daha açık yazar mısın?"
-DEFAULT_CHAIN = ["groq/openai/gpt-oss-120b", "gemini/gemini-flash-lite-latest", "ollama/qwen3:4b-instruct"]
-DEFAULT_LOCAL = "ollama/qwen3:4b-instruct"
+DEFAULT_CHAIN = ["groq/openai/gpt-oss-120b", "gemini/gemini-3.6-flash", "ollama/qwen3:8b"]
+DEFAULT_LOCAL = "ollama/qwen3:8b"
 QUALITY_GATE = "quality-gate"
 PROMPT_FILE = Path(__file__).resolve().parent.parent / "secretary" / "prompt.md"
 MERGE_PROMPT = (

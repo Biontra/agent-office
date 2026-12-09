@@ -52,8 +52,8 @@ def fake_run(stderr=STDERR, whisper_json=None, ffmpeg_rc=0):
 
 
 def test_card_values(spec):
-    assert spec.model == "groq/openai/gpt-oss-20b"
-    assert spec.fallback == ["gemini/gemini-flash-lite-latest", "ollama/qwen3:4b-instruct"]
+    assert spec.model == "openrouter/nvidia/nemotron-3.5-super-vl:free"
+    assert spec.fallback == ["gemini/gemini-3.6-flash", "ollama/qwen3:8b"]
     assert spec.needs_approval == ["video_cut"]
     assert spec.triggers == ["event: new_file:${VIDEO_DIR}"]
     assert "video_cut" in IRREVERSIBLE

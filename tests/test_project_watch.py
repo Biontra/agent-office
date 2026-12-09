@@ -29,7 +29,7 @@ def make_repo(tmp_path, name):
 
 def test_agent_yaml_matches_plan():
     spec = load_agents(AGENTS)["project-watch"]
-    assert spec.model == "groq/qwen/qwen3.8-27b" and spec.needs_approval == [] and not spec.sensitive
+    assert spec.model == "groq/openai/gpt-oss-120b" and spec.needs_approval == [] and not spec.sensitive
 
 
 def test_uncommitted_counted(tmp_path):

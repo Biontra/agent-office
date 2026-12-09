@@ -79,8 +79,8 @@ def _get(obj, key):
 
 
 THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.S | re.I)
-# The name in the config is the name called and recorded. qwen3:4b is the thinking-only build
-# (think=false leaks its reasoning); configs name the instruct build `qwen3:4b-instruct` explicitly.
+# The name in the config is the name called and recorded. Local fallbacks use `qwen3:8b`;
+# the thinking-only `qwen3:4b` build is not used (think=false leaks its reasoning).
 
 
 def _is_qwen3(model: str) -> bool:

@@ -4,8 +4,8 @@ db_path: memory/office.db
 secretary:
   model: groq/openai/gpt-oss-120b
   fallback:
-    - gemini/gemini-flash-lite-latest
-    - ollama/qwen3:4b-instruct
+    - gemini/gemini-3.6-flash
+    - ollama/qwen3:8b
   triggers:
     - "cron: 0 8 * * 1"  # Pazartesi CEO brifingi
 questions:

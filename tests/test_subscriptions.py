@@ -15,10 +15,12 @@ def mod():
     return load_tools(load_agents(ROOT / "agents")["subscriptions"])
 
 
-def test_card_is_sensitive_local_only():
+def test_card_is_strong_cloud_with_local_last_ring():
+    # 9 Ara karari: ekstre/mail zaten Google'da; ana model guclu bulut, yerel yalniz son halka, kucuk model yok
     spec = load_agents(ROOT / "agents")["subscriptions"]
-    assert spec.sensitive and spec.model == "ollama/tutar-qwen-q4km"
-    assert spec.fallback == ["ollama/qwen3:4b-instruct"] and spec.triggers == ["cron: 0 9 * * *"]
+    assert not spec.sensitive and spec.model == "gemini/gemini-3.5-flash"
+    assert spec.fallback == ["gemini/gemini-3.6-flash", "ollama/qwen3:8b"] and spec.triggers == ["cron: 0 9 * * *"]
+    assert not any(t in m for m in spec.chain for t in (":4b", ":3b", "tutar-"))
     assert not hasattr(load_tools(spec), "actions")
 
 

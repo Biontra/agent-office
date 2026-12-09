@@ -123,10 +123,10 @@ def _no_net():
 
 
 def test_empty_config_falls_back_to_instruct_model():
-    # yapılandırma boşken sekreter zinciri düşünmeyen (instruct) yerel modele düşer
+    # yapılandırma boşken sekreter zinciri qwen3:8b yerel modele düşer
     from office.secretary import local_chain, secretary_chain
     chain = secretary_chain({})
-    assert chain[-1] == "ollama/qwen3:4b-instruct"
-    assert local_chain(chain) == ["ollama/qwen3:4b-instruct"]
-    assert local_chain(["groq/x"]) == ["ollama/qwen3:4b-instruct"]
+    assert chain[-1] == "ollama/qwen3:8b"
+    assert local_chain(chain) == ["ollama/qwen3:8b"]
+    assert local_chain(["groq/x"]) == ["ollama/qwen3:8b"]
     assert "ollama/qwen3:4b" not in chain

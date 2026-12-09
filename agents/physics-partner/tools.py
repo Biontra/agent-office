@@ -18,7 +18,7 @@ from office.sorular import ETIKET
 
 REPO_ROOT = SKILLS_DIR.parent
 FIXED_QUESTION = "Bu fikrini neye dayanarak söylüyorsun?"
-DEFAULT_CHAIN = ["gemini/gemini-3.5-flash", "groq/openai/gpt-oss-120b", "ollama/qwen3:4b-instruct"]
+DEFAULT_CHAIN = ["gemini/gemini-3.5-flash", "groq/openai/gpt-oss-120b", "ollama/qwen3:8b"]
 TURN_KEYS = ("hamle", "mesaj", "iddia_mi", "degerlendirme", "basamak", "acik_itiraz", "tarih_notlari")
 MOVES = ("soru", "ipucu", "kavram", "kaynak", "kapanis", "konu_disi")
 STATUSES = ("henüz sınanmadı", "gözlemle destekleniyor", "kanıtla çelişiyor",

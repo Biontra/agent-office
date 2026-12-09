@@ -2,7 +2,7 @@ role: Takvimi ve sınavları okur; derslerle çakışmayan, kullanıcının kaç
 model: openrouter/nvidia/nemotron-3-ultra-550b-a55b:free
 fallback:
   - groq/openai/gpt-oss-120b
-  - ollama/qwen3:4b-instruct
+  - ollama/qwen3:8b
 tools: [calendar.list_events]
 needs_approval: [calendar_write]
 skills: []

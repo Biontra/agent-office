@@ -34,7 +34,7 @@ def mod(spec):
 
 def test_card_values(spec):
     assert spec.model == "openrouter/nvidia/nemotron-3.5-lightning:free"
-    assert spec.fallback == ["gemini/gemini-flash-lite-latest", "ollama/qwen3:4b-instruct"]
+    assert spec.fallback == ["gemini/gemini-3.6-flash", "ollama/qwen3:8b"]
     assert spec.skills == []
     assert spec.triggers == ["event: new_file:${COURSE_DIR:-examples/courses}"]
 

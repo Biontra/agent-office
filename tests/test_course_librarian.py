@@ -35,7 +35,7 @@ def env(tmp_path, monkeypatch):
 
 def test_card_values(spec):
     assert spec.model == "cohere/command-r-08-2024"
-    assert spec.fallback == ["gemini/gemini-flash-lite-latest", "ollama/qwen3:4b-instruct"]
+    assert spec.fallback == ["gemini/gemini-3.6-flash", "ollama/qwen3:8b"]
     assert not spec.sensitive
     assert any(t.startswith("event: new_file:") for t in spec.triggers)
 

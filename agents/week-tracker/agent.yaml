@@ -1,8 +1,8 @@
 role: Haftalık görev PDF'ini okur; görev listesini ve teslim tarihlerini çıkarır, commit kurallarına uyulup uyulmadığını sayar, teslime ne kaldığını söyler.
-model: gemini/gemini-flash-lite-latest
+model: gemini/gemini-3.6-flash
 fallback:
   - groq/openai/gpt-oss-120b
-  - ollama/qwen3:4b-instruct
+  - ollama/qwen3:8b
 tools: [fs.read_task_files, git.commit_rules]
 needs_approval: []
 skills: [haftalik-rapor]

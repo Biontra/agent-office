@@ -14,7 +14,7 @@
 
 **Closing card:** "Kendi cümlenle iddian: <the user's last claim, verbatim, or (henüz yazmadın)>", "En güçlü itiraz: <open objection>", "Hocana götüreceğin soru: bunu sen yaz." No model call.
 
-**Model:** `gemini/gemini-3.5-flash` (fallback `groq/openai/gpt-oss-120b` -> `ollama/qwen3:4b-instruct`). The name was kept from the plan and not checked online. Skill: `sokratik-sorgu`. Not sensitive.
+**Model:** `gemini/gemini-3.5-flash` (fallback `groq/openai/gpt-oss-120b` -> `ollama/qwen3:8b`). The name was kept from the plan and not checked online. Skill: `sokratik-sorgu`. Not sensitive.
 
 **Tools:** `fetch.fetch` (`tools: [fetch.fetch]` in `agent.yaml`). The agent reads course papers through its own search code (`PHYSICS_DIR`) and, only when the user's sentence has a URL, the `fetch` MCP; it has no other tool.
 

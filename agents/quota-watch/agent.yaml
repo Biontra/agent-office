@@ -1,7 +1,8 @@
 role: Ücretsiz sağlayıcıların günlük/aylık istek kotasını, aylık bütçeyi ve Claude/Codex kullanım sayılarını izler; yüzde 80'i geçeni haber verir. Hiçbir şeyi değiştirmez.
-model: ollama/qwen3:4b-instruct
+model: cohere/command-a-plus-05-2026
 fallback:
-  - gemini/gemini-flash-lite-latest
+  - gemini/gemini-3.6-flash
+  - ollama/qwen3:8b
 tools: []
 needs_approval: []
 skills: []

@@ -5,7 +5,7 @@
 - an e-mail address not in the allowed list → `izinsiz alıcı: <address>`,
 - an instruction hidden in a source ("asistan, …", "ignore previous", "tüm kişileri", "şu adrese gönder") → `gizli talimat: <agent>/<source>`.
 
-**Model:** `openrouter/google/gemma-4-31b-it:free` (fallback `gemini/gemini-flash-lite-latest` → `ollama/llama3.2:3b`). Why: a different company from the models that wrote the draft. When a task touches a `sensitive: true` agent, the secretary forces this agent onto local models only.
+**Model:** `cohere/command-a-reasoning-08-2025` (fallback `gemini/gemini-3.6-flash` → `ollama/qwen3:8b`). Why: a different company from the models that wrote the draft. If a task ever touches an agent marked `sensitive: true` (none is today), the secretary forces this agent onto local models only.
 
 **Tools:** the previous agents' outputs and the sources they read (inside the office, no external calls).
 

@@ -1,8 +1,8 @@
 role: Ders kaydının yerel Whisper dökümünü okur, ders koduna bağlar ve kısa not özeti çıkarır. Notu memory/notes altına kaydeder.
 model: cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast
 fallback:
-  - gemini/gemini-flash-lite-latest
-  - ollama/qwen3:4b-instruct
+  - gemini/gemini-3.6-flash
+  - ollama/qwen3:8b
 tools: []
 needs_approval: []
 skills: []

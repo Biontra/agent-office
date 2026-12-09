@@ -2,7 +2,7 @@
 
 **What it does:** Finds subscriptions (Claude, ChatGPT, Gemini, Higgsfield, Cursor, GitHub and any charge that repeats in 2+ months within 10% of the same amount) from card statements, computes the next renewal (last charge + 1 month, clamped to month end), lists renewals due in the next 3 days, shows token and call counts, and lists invoice mails. All numbers and dates are computed in code.
 
-**Model:** `ollama/tutar-qwen-q4km` (fallback `ollama/qwen3:4b-instruct`). `sensitive: true`: the chain is local only and the output is never shown to a cloud model.
+**Model:** `gemini/gemini-3.5-flash` (fallback `gemini/gemini-3.6-flash` -> `ollama/qwen3:8b`). `sensitive: false`: statement data goes to Gemini, Kaan decision 9 Dec.
 
 **Tools:** statement files (CSV `tarih,aciklama,tutar,para`, or PDF lines `DD.MM.YYYY <açıklama> <-1.234,56>`), `.eml` invoice mails, usage counters (`office/usage.py`).
 
@@ -17,7 +17,6 @@
 2. "AI aboneliklerime ne kadar ödüyorum?"
 
 **Known limits:**
-- The model name `ollama/tutar-qwen-q4km` must exist locally; otherwise the fallback runs.
 - Renewal is estimated from the last charge; if the statement is old, the date may be in the past.
 - Amounts are not converted between currencies. PDF lines are assumed to be TRY.
 - Codex token_count format is read as running totals (last event per file); other log formats show 0.

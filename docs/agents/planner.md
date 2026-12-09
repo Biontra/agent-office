@@ -2,7 +2,7 @@
 
 **What it does:** Reads the calendar and the exams (events with `sınav|midterm|final|quiz|vize` in the title) and proposes study blocks for the next 7 days: 90 minutes each, at most 2 per day, between 09:00 and 22:00, never over a lecture and never inside a window the user said to avoid. The course with the nearest exam gets blocks first, on the days before the exam. Blocks never start before the current time, so re-running after a missed day plans from today.
 
-**Model:** `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (fallback `groq/openai/gpt-oss-120b` → `ollama/qwen3:4b-instruct`). Why: short Turkish summary of a list that code already computed. Times are computed in code, so the model cannot invent them.
+**Model:** `openrouter/nvidia/nemotron-3-ultra-550b-a55b:free` (fallback `groq/openai/gpt-oss-120b` → `ollama/qwen3:8b`). Why: short Turkish summary of a list that code already computed. Times are computed in code, so the model cannot invent them.
 
 **Tools:** calendar (office's own ICS server) via MCP `list_events`; if the MCP server is down it reads the ICS file directly and says `MCP kapalı: calendar`.
 

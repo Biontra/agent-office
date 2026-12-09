@@ -75,7 +75,7 @@ def sessions(office):
 def test_card_values():
     spec = load_agents(ROOT / "agents")["physics-partner"]
     assert spec.model == "gemini/gemini-3.5-flash"
-    assert spec.fallback == ["groq/openai/gpt-oss-120b", "ollama/qwen3:4b-instruct"]
+    assert spec.fallback == ["groq/openai/gpt-oss-120b", "ollama/qwen3:8b"]
     assert spec.handoff_only and spec.skills == ["sokratik-sorgu"] and not spec.sensitive
     assert spec.triggers == ["event: before_event:fizik|fens111:60"]
 

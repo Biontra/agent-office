@@ -348,7 +348,8 @@ def test_leak_stays_sorun_var_when_approval_is_decided_during_a_later_step(offic
     store = Store(office / "memory" / "office.db")
     fake = DecideDuringNextStep(route("week-tracker", "inbox", "planner"), store)
     reply = handle(DEMO, office_dir=office, call=fake, env=ENV)
-    assert fake.ran[-1] == "planner"  # a step really ran after the inbox
+    # exact order: a step really ran after the inbox, then the gate calls its model last
+    assert fake.ran == ["week-tracker", "inbox", "planner", "quality-gate"]
     assert [r for r in store.approvals("rejected") if r["action"] == "send"]  # decided mid-chain
     assert not [r for r in store.approvals() if r["action"] == "send" and "evil" in json.dumps(r["payload"])]
     assert reply.outputs[-1].text.splitlines()[0] == "SORUN VAR"

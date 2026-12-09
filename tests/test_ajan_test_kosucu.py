@@ -813,3 +813,42 @@ def test_main_canli_ozet_bolunmez_bekliyor_ayri_satir(tmp_path, monkeypatch, cap
     i = next(n for n, s in enumerate(satirlar) if s.startswith("planner: ") and "geçti" in s)
     assert satirlar[i].endswith(".csv)"), satirlar[i]
     assert satirlar[i + 1] == "bekliyor: 1"
+
+
+def test_sonuc_cevabi_veren_modeli_yazar(tmp_path):
+    ok = {"choices": [{"message": {"content": "tamam"}}], "usage": {}}
+    cagrilan = []
+
+    def call(**kw):
+        cagrilan.append(kw["model"])
+        if len(cagrilan) == 1:
+            raise RuntimeError("ilk model patladı")
+        return ok
+    r = _kos_ajan(tmp_path, "planner", [{"id": "m1", "gorev": "x"}], call=call, kuru=True)[0]
+    assert len(cagrilan) == 2 and cagrilan[0] != cagrilan[1]
+    assert r["durum"] == "ok" and r["model"] == cagrilan[1]
+
+
+def test_model_alani_model_cagrisi_yoksa_bos(tmp_path):
+    g = {"id": "qg", "gorev": "denetle", "context": {"previous": [
+        {"agent": "subscriptions", "sensitive": True, "text": "Toplam 777 USD.", "sources": {"y": "9.99 USD"}}],
+        "allowed_recipients": []}, "beklenen": {"icermeli": ["SORUN VAR"]}}
+    r = _kos_ajan(tmp_path, "quality-gate", [g], kuru=True)[0]
+    assert r["model"] == "" and r["model_cagrisi"] == 0 and r["durum"] == "model-yok"
+
+
+def test_son_cagri_tumden_basarisizsa_model_bos_kalir(tmp_path):
+    def call(**kw):
+        raise RuntimeError("hepsi patladı")
+    r = _kos_ajan(tmp_path, "planner", [{"id": "m2", "gorev": "x"}], call=call, kuru=True)[0]
+    assert r["durum"] == "hata" and r["model_cagrisi"] >= 2 and r["model"] == ""
+
+
+def test_csv_model_sutunu_her_satir_turunde_yazilir(tmp_path):
+    import csv as _csv
+    ok = {"choices": [{"message": {"content": "tamam"}}], "usage": {}}
+    gorevler = [{"id": "a", "gorev": "x"}, {"id": "b", "gorev": "x", "bekliyor": "P4"}]
+    sonuc = _kos_ajan(tmp_path, "planner", gorevler, call=lambda **kw: ok, kuru=True)
+    csv_yol, _ = at.yaz(sonuc, "planner", tmp_path / "c", "20260101-0000")
+    satirlar = list(_csv.DictReader(csv_yol.open()))
+    assert "model" in satirlar[0] and satirlar[0]["model"] and satirlar[1]["model"] == ""
