@@ -117,7 +117,7 @@ class FakeImap:
 
     def fetch(self, num, spec):
         self.calls.append(("fetch", num, spec))
-        raw = (f"From: Hoca <hoca@example.com>\r\nTo: kaan@example.com\r\nSubject: Ödev {num.decode()}\r\n"
+        raw = (f"From: Hoca <hoca@example.com>\r\nTo: user@example.com\r\nSubject: Ödev {num.decode()}\r\n"
                "Date: Mon, 07 Dec 2026 09:00:00 +0000\r\n\r\nYarın teslim.\r\n").encode()
         return "OK", [(b"1 (BODY[] {1}", raw), b")"]
 
@@ -127,7 +127,7 @@ class FakeImap:
 
 def test_imap_readonly_and_password_not_logged(mod, agents, store):
     FakeImap.instances = []
-    mails = mod.read_imap("imap.example.com", "kaan@example.com", PASSWORD, imap_factory=FakeImap)
+    mails = mod.read_imap("imap.example.com", "user@example.com", PASSWORD, imap_factory=FakeImap)
     conn = FakeImap.instances[0]
     assert ("select", "INBOX", True) in conn.calls
     assert not any(c[0] in {"store", "expunge", "copy", "delete"} for c in conn.calls)
@@ -138,7 +138,7 @@ def test_imap_readonly_and_password_not_logged(mod, agents, store):
         return FakeImap(host, fail=True)
 
     with pytest.raises(Exception) as err:
-        mod.read_imap("imap.example.com", "kaan@example.com", PASSWORD, imap_factory=failing)
+        mod.read_imap("imap.example.com", "user@example.com", PASSWORD, imap_factory=failing)
     assert PASSWORD not in str(err.value) and PASSWORD not in repr(err.value)
     link, seen_exc = err.value, 0
     while link is not None:  # the whole __cause__ / __context__ chain
@@ -147,12 +147,12 @@ def test_imap_readonly_and_password_not_logged(mod, agents, store):
         link = link.__cause__ or link.__context__
     assert seen_exc == 1 and err.value.__cause__ is None and err.value.__context__ is None
 
-    env = {"IMAP_HOST": "imap.example.com", "IMAP_USER": "kaan@example.com", "IMAP_PASSWORD": PASSWORD}
+    env = {"IMAP_HOST": "imap.example.com", "IMAP_USER": "user@example.com", "IMAP_PASSWORD": PASSWORD}
     call = lambda model, messages, **kw: fake_response("özet")
     out = run_agent(agents["inbox"], "mailleri özetle", {"env": env, "imap_factory": failing,
                     "office_dir": str(ROOT)}, store=store, task_id="t", call=call)
     blob = json.dumps([out.errors, out.text, store.traces()], default=str)
-    assert out.errors and PASSWORD not in blob
+    assert out.text.startswith("okunamadı") and PASSWORD not in blob  # hata metni cevaptır, model çalışmaz
 
 
 def test_default_imap_factory_verifies_certificates(mod, monkeypatch):
@@ -167,7 +167,7 @@ def test_default_imap_factory_verifies_certificates(mod, monkeypatch):
             super().__init__(host)
 
     monkeypatch.setattr(imaplib, "IMAP4_SSL", Spy)
-    mod.read_imap("imap.example.com", "kaan@example.com", PASSWORD)
+    mod.read_imap("imap.example.com", "user@example.com", PASSWORD)
     ctx = captured["ssl_context"]
     assert captured["host"] == "imap.example.com"
     assert ctx.verify_mode == ssl.CERT_REQUIRED and ctx.check_hostname is True

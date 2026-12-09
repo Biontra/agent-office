@@ -4,7 +4,7 @@ import re
 
 HANDOFF_WORDS = ("fizik partneri", "fikrimi sorgula", "hocayla tartışacağım", "nasıl biliyoruz",
                  "nasıl ayırt ederim", "nasıl kurardık", "neye dayanarak")
-# Kaan's plain words for physics. Off-topic ones ("fizik dersim ne zaman") the partner
+# The user's plain words for physics. Off-topic ones ("fizik dersim ne zaman") the partner
 # itself answers with konu_disi, and the sentence goes the normal way.
 HANDOFF_TOPICS = ("fizik", "fens111", "warm-up", "warmup")
 END_WORDS = ("bitir", "yeter")

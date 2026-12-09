@@ -1,5 +1,5 @@
 """physics-partner: Socratic thinking partner. Models write the turn; code checks its form and
-keeps Kaan's claim as Kaan's own sentence. The checks cover format, not the physics."""
+keeps the user's claim as the user's own sentence. The checks cover format, not the physics."""
 
 import json
 import os
@@ -13,10 +13,12 @@ from office.mcp_client import McpUnavailable, call_tool
 from office.models import complete
 from office.pdf_index import PdfIndex
 from office.skills import load_skills
+from office.secretary import soru_sayisi  # TEK sayım: ortak ISARETLER kümesi, link içi "?" ve "??" tek soru
+from office.sorular import ETIKET
 
 REPO_ROOT = SKILLS_DIR.parent
 FIXED_QUESTION = "Bu fikrini neye dayanarak söylüyorsun?"
-DEFAULT_CHAIN = ["gemini/gemini-3.5-flash", "groq/openai/gpt-oss-120b", "ollama/qwen3:4b"]
+DEFAULT_CHAIN = ["gemini/gemini-3.5-flash", "groq/openai/gpt-oss-120b", "ollama/qwen3:4b-instruct"]
 TURN_KEYS = ("hamle", "mesaj", "iddia_mi", "degerlendirme", "basamak", "acik_itiraz", "tarih_notlari")
 MOVES = ("soru", "ipucu", "kavram", "kaynak", "kapanis", "konu_disi")
 STATUSES = ("henüz sınanmadı", "gözlemle destekleniyor", "kanıtla çelişiyor",
@@ -25,6 +27,12 @@ LABELS = ("belgelenmiş", "makul varsayım", "bilinmiyor")
 MAX_RECENT = 4
 URL = re.compile(r"https?://[^\s<>\"')]+")
 MAX_SOURCE_CHARS = 4000
+_SATIR_ETIKETI = re.compile(rf"(?m)^([ \t]*){re.escape(ETIKET)}[ \t]*")  # yalnız satır başındaki "SORU:"
+
+
+def _etiketsiz(text: str) -> str:
+    """Satır başındaki "SORU:" etiketi kullanıcıya gitmez, soru metni kalır; satır ortasındaki SORU: kelimesi aynen."""
+    return _SATIR_ETIKETI.sub(r"\1", text)
 
 
 def _now() -> str:
@@ -57,7 +65,7 @@ def check_turn(turn: dict, sources: dict[str, str]) -> list[str]:
     if not isinstance(mesaj, str):
         issues.append("mesaj metin değil")
     else:
-        if mesaj.count("?") > 1:
+        if soru_sayisi(mesaj) > 1:  # tek soru: clean_proactive ile aynı sayım
             issues.append("mesajda birden çok soru var")
         if not mesaj.strip() and turn.get("hamle") != "konu_disi":
             issues.append("mesaj boş")
@@ -93,7 +101,7 @@ def check_turn(turn: dict, sources: dict[str, str]) -> list[str]:
 def apply_turn(state: dict, turn: dict, sentence: str) -> dict:
     new = json.loads(json.dumps(state))
     if turn.get("iddia_mi") is True:
-        new["iddia"].append({"metin": sentence, "ts": _now()})  # Kaan's words, never the model's
+        new["iddia"].append({"metin": sentence, "ts": _now()})  # The user's words, never the model's
     ev = turn.get("degerlendirme")
     if isinstance(ev, dict) and ev.get("durum") in STATUSES:
         new["degerlendirme"] = {"durum": ev["durum"], "gerekce": str(ev.get("gerekce") or "")}
@@ -104,7 +112,7 @@ def apply_turn(state: dict, turn: dict, sentence: str) -> dict:
     new["tarih_notlari"].extend(n for n in turn.get("tarih_notlari") or [] if isinstance(n, dict))
     if turn.get("hamle") == "ipucu":
         new["ipucu_sayisi"] = int(new.get("ipucu_sayisi", 0)) + 1
-    new["son_turlar"] = (new["son_turlar"] + [{"kaan": sentence, "ajan": turn.get("mesaj", "")}])[-MAX_RECENT:]
+    new["son_turlar"] = (new["son_turlar"] + [{"kullanici": sentence, "ajan": turn.get("mesaj", "")}])[-MAX_RECENT:]
     return new
 
 
@@ -133,7 +141,7 @@ def _system_prompt() -> str:
 
 
 def _gather_sources(sentence: str, store, env) -> dict[str, str]:
-    """Course pages that match the sentence; fetch only when Kaan's sentence has a URL."""
+    """Course pages that match the sentence; fetch only when the user's sentence has a URL."""
     sources: dict[str, str] = {}
     try:
         index = PdfIndex(Path(store.db_path).parent / "physics.db")
@@ -156,7 +164,7 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
     sources = _gather_sources(sentence, store, env)
     blocks = "\n\n".join(wrap_untrusted(name, text) for name, text in sources.items())
     user = (f"Oturum durumu:\n{json.dumps(state, ensure_ascii=False)}\n\n"
-            f"Kaan'ın cümlesi (aynen):\n{sentence}")
+            f"Kullanıcının cümlesi (aynen):\n{sentence}")
     if blocks:
         user += f"\n\nKaynaklar:\n{blocks}"
     messages = [{"role": "system", "content": _system_prompt()}, {"role": "user", "content": user}]
@@ -171,7 +179,7 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
         if not issues:
             if turn["hamle"] == "konu_disi":
                 return "", state, "konu_disi"
-            return turn["mesaj"].strip(), apply_turn(state, turn, sentence), turn["hamle"]
+            return _etiketsiz(turn["mesaj"]).strip(), apply_turn(state, turn, sentence), turn["hamle"]
         messages = messages + [{"role": "user", "content":
                                 "Önceki cevabın kabul edilmedi: " + "; ".join(issues)
                                 + ". Aynı JSON biçiminde, düzelterek yeniden yaz."}]
@@ -201,7 +209,8 @@ def clean_proactive(text: str) -> str:
         if check_turn(turn, {}):
             return FIXED_QUESTION
         text = turn["mesaj"].strip()
-    if not text or text.count("?") != 1 or "\n" in text or "{" in text:
+    text = _etiketsiz(text).strip()
+    if not text or soru_sayisi(text) != 1 or "\n" in text or "{" in text:
         return FIXED_QUESTION
     return text
 

@@ -1,4 +1,4 @@
-"""r6: the office keeps working around bad agent folders, every dropped plan step is told to Kaan on one
+"""r6: the office keeps working around bad agent folders, every dropped plan step is told to the user on one
 safe line, the auditor's own quote is not an injection, a preference is never filed under a wrong agent,
 and step labels come from the whole plan in the runner, the secretary and the quality gate alike."""
 import logging

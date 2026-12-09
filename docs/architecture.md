@@ -47,8 +47,7 @@ The panel lists every agent with its model and triggers:
 
 ## MCP
 
-- The office **uses** MCP servers listed in `mcp/servers.yaml` (filesystem, fetch, its own read-only calendar,
-  optional GitHub).
+- The office **uses** MCP servers listed in `mcp/servers.yaml` (filesystem, fetch, its own read-only calendar).
 - The office **is** an MCP server (`office/mcp_server.py`): give the secretary a task, list pending approvals.
   See [mcp/README.md](../mcp/README.md).
 

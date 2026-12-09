@@ -17,11 +17,12 @@ from office.calendar_ics import Event, calendar_path, read_events
 from office.config import load_agents, load_office
 from office.notify import notify
 from office.secretary import handle
+from office.sorular import azami_of, blok, duz_soru_uyar, son_kapi
 from office.store import Store
 
-SENSITIVE_BODY = "Yeni sonuç hazır, panele bak."
+SENSITIVE_BODY = "Yeni sonuç hazır."
 BRIEFING = "Pazartesi brifingi: bu haftanın teslimleri, repolar, takvim ve yaklaşan abonelik yenilemeleri."
-PROACTIVE_TASK = "Proaktif kontrol: Kaan'a bugün bilmesi gerekeni söyle."
+PROACTIVE_TASK = "Proaktif kontrol: kullanıcıya bugün bilmesi gerekeni söyle."
 BODY_LIMIT = 120
 LOOKBACK = timedelta(hours=24)
 BEFORE_OUTPUT_REASON = "her çıktıdan önce sekreter çalıştırır"
@@ -29,6 +30,21 @@ log = logging.getLogger(__name__)
 _warned: set[str] = set()  # a bad setting is logged once while it stays bad, not every minute
 DEFAULT_DB = "memory/office.db"
 BROKEN_SPELL = "zamanlayıcı: office.yaml bir süre okunamadı, zamanlayıcı o sürede çalışmadı."
+
+
+# Panelde örtüsüz gösterilen sistem satırları: kaynak sabit, metin yalnız zamanlayıcının kendi kalıbı.
+# Brifing ("secretary" + ajan sonucu) ve ajan satırları buraya girmez (_announce kalıba benzeyeni detail'e alır); kalıba uymayan her metin örtülü kalır.
+_EXC_NAME = r"zamanlayıcı hatası: [A-Za-z_][A-Za-z0-9_]*"
+SYSTEM_NOTICES = {
+    "scheduler": re.compile(rf"{_EXC_NAME}|zamanlayıcı hatası: office\.yaml ayar bozuk, [^\n]*|{re.escape(BROKEN_SPELL)}"),
+    "secretary": re.compile(_EXC_NAME),  # yalnız fail("secretary", exc): istisna sınıf adı, içerik yok
+}
+
+
+def is_system_notice(agent, text) -> bool:
+    """Satır zamanlayıcının kendi uyarısı mı (ajan sonucu taşıyamaz). detail ve ajan çakışması panelde bakılır."""
+    pattern = SYSTEM_NOTICES.get(agent)
+    return pattern is not None and isinstance(text, str) and pattern.fullmatch(text) is not None
 
 
 _STEP = "\x00"  # marks a delivery step of a warning key inside _warned
@@ -329,9 +345,28 @@ def _has_news(spec, out) -> bool:
     return bool(out.text.strip())  # no has_news: any non-empty answer counts as news
 
 
-def _announce(store: Store, notifier, agent: str, text: str, task_id: str, sensitive: bool) -> None:
-    body = SENSITIVE_BODY if sensitive else _first_line(text)
-    store.add_notification(agent, body, task_id)
+def _announce(store: Store, notifier, agent: str, text: str, task_id: str, sensitive: bool,
+              sorular=()) -> None:
+    """Tek bildirim: metnin ilk satırı ve (varsa) son kapıdan geçen soruların "Sorular:" bölümü; soru düşmez.
+    Hassas metin ve soruları bildirimde gösterilmez: bildirim yalnız soru sayısını söyler, sonuç ve soruları
+    konuşma kaydına (conversations tablosu) yazılır."""
+    sorular = list(sorular)
+    ek = blok(sorular)
+    detail = None
+    if sensitive:
+        try:  # kayıt hatası bildirimi düşürmez; hata görünür loga gider
+            store.add_conversation(f"zamanlayıcı: {agent}", "zamanlayici", text, 0)
+        except Exception:
+            log.exception("hassas sonuç konuşma kaydına yazılamadı: %s (%d soru)", agent, len(sorular))
+        body = SENSITIVE_BODY if not sorular else f"Yeni sonuç hazır, {len(sorular)} soru var."
+        detail = text  # panel bunu örtülü gösterir; masaüstü bildirimi yalnız body'yi alır
+    else:
+        if ek and text.endswith(ek):
+            text = text[:-len(ek)]
+        body = "\n\n".join(p for p in (_first_line(text), ek) if p)
+    if detail is None and is_system_notice(agent, body):
+        detail = text  # ajan çıktısı sistem uyarısı kalıbına benzese de örtülü kalır; yalnız fail() satırı açıktır
+    store.add_notification(agent, body, task_id, detail=detail)
     notifier(title=agent, body=body)
 
 
@@ -424,7 +459,15 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
                 out = runner(spec, task, context, store=store, task_id=task_id, env=env)
                 news = _has_news(spec, out)
                 if news:
-                    _announce(store, notifier, spec.name, out.text, task_id, spec.sensitive)
+                    # son kapı: metin uzmanın kendisi, yalnız SORU satırları "Sorular:" bölümüne girer;
+                    # questions.max bu turun office.yaml'ından; model çağrılmaz
+                    if spec.handoff_only:  # devir ajanı (physics-partner) kapı dışı: tek sorusu olduğu gibi gider
+                        _announce(store, notifier, spec.name, out.text, task_id, spec.sensitive)
+                    else:
+                        duz_soru_uyar(spec.name, out.text)
+                        toplam = son_kapi(out.text, [(spec.name, getattr(out, "sorular", []))], azami_of(office),
+                                          metin_kaynagi=spec.name)
+                        _announce(store, notifier, spec.name, toplam.metin, task_id, spec.sensitive, toplam.sorular)
                 runs.append(Run(spec.name, trigger.raw, task_id, news))
             except Exception as exc:  # one broken trigger must not stop the others
                 fail(spec.name, exc)
@@ -439,10 +482,11 @@ def tick(now: datetime, *, office_dir: Path, store: Store, runner=run_agent, sec
                 continue
             if not due("secretary", trigger):
                 continue
-            reply = secretary(BRIEFING, office_dir=office_dir, handoff=False, from_kaan=True)
+            reply = secretary(BRIEFING, office_dir=office_dir, handoff=False, from_user=True)
             outputs = getattr(reply, "outputs", None) or []
             hidden = _briefing_hidden(outputs, specs, agents_dir, office_dir, current)
-            _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden)
+            _announce(store, notifier, "secretary", reply.text, reply.task_id, hidden,
+                      getattr(reply, "questions", None) or [])
             runs.append(Run("secretary", trigger.raw, reply.task_id, True))
         except Exception as exc:
             fail("secretary", exc)

@@ -65,7 +65,7 @@ def test_handle_survives_bad_type(tmp_path, folder):
     fake = FakeModels(route(("b", "t")))
     reply = S.handle("x", office_dir=office, call=fake, env=ENV, handoff=False)
     assert fake.agents_run() == ["b"] and "Birleşik cevap." in reply.text
-    assert folder in reply.text  # told to Kaan as a skipped folder
+    assert folder in reply.text  # told to the user as a skipped folder
 
 
 @pytest.mark.parametrize("folder", list(BAD_TYPES))

@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TWELVE = {"physics-partner", "week-tracker", "project-watch", "course-librarian", "planner", "quota-watch",
           "recording-notes", "subscriptions", "inbox", "quality-gate", "video-editor", "threejs-explainer"}
 COMPANIES = (  # fixed in the test on purpose: a new model must be added here knowingly
-    ("gpt-oss", "OpenAI"), ("gemini", "Google"), ("tutar-qwen", "Alibaba"), ("qwen", "Alibaba"),
+    ("gpt-oss", "OpenAI"), ("gemini", "Google"), ("gemma", "Google"), ("tutar-qwen", "Alibaba"), ("qwen", "Alibaba"),
     ("llama", "Meta"), ("command", "Cohere"), ("deepseek", "DeepSeek"), ("mistral", "Mistral"), ("nemotron", "NVIDIA"), ("ernie", "Baidu"),
 )
 CARD_HEADINGS = ("What it does", "Model", "Tools", "Permissions", "Proactive", "Example tasks", "Known limits")

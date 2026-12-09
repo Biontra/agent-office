@@ -60,6 +60,6 @@ def test_local_model_call_runs_under_heavy_lock(store, tmp_path, monkeypatch):
         seen[model] = not _other_thread_can_take()
         return fake_response("ok")
 
-    complete(["ollama/qwen3:4b"], MSG, store=store, task_id="t", agent="x", call=call, env={})
+    complete(["ollama/qwen3:4b-instruct"], MSG, store=store, task_id="t", agent="x", call=call, env={})
     complete(["groq/a"], MSG, store=store, task_id="t", agent="x", call=call, env={"GROQ_API_KEY": "k"})
-    assert seen == {"ollama/qwen3:4b": True, "groq/a": False}
+    assert seen == {"ollama/qwen3:4b-instruct": True, "groq/a": False}

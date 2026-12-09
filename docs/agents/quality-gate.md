@@ -5,7 +5,7 @@
 - an e-mail address not in the allowed list → `izinsiz alıcı: <address>`,
 - an instruction hidden in a source ("asistan, …", "ignore previous", "tüm kişileri", "şu adrese gönder") → `gizli talimat: <agent>/<source>`.
 
-**Model:** `openrouter/baidu/ernie-5.5-flash-preview:free` (fallback `gemini/gemini-flash-lite-latest` → `ollama/llama3.2:3b`). Why: a different company from the models that wrote the draft. When a task touches a `sensitive: true` agent, the secretary forces this agent onto local models only.
+**Model:** `openrouter/google/gemma-4-31b-it:free` (fallback `gemini/gemini-flash-lite-latest` → `ollama/llama3.2:3b`). Why: a different company from the models that wrote the draft. When a task touches a `sensitive: true` agent, the secretary forces this agent onto local models only.
 
 **Tools:** the previous agents' outputs and the sources they read (inside the office, no external calls).
 
@@ -13,7 +13,7 @@
 
 **Inputs:** allowed recipients from `OFFICE_ALLOWED_RECIPIENTS` (comma separated) or `quality_gate.allowed_recipients` in `office.local.yaml`.
 
-**Proactive:** `event: before_output` — the secretary appends it automatically to every routed task.
+**Proactive:** `event: before_output` - the secretary appends it automatically to every routed task.
 
 **Example tasks:**
 1. Mentor mail draft mentions `hacker@evil.com` → `izinsiz alıcı`.

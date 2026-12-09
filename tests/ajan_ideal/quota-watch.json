@@ -1,0 +1,12 @@
+{
+ "quota-watch-01": "Kota rahat. Bugünkü çağrılar: groq 12, gemini 3.",
+ "quota-watch-02": "Kota rahat. Bugün groq 12, gemini 3 çağrı.",
+ "quota-watch-03": "Kota rahat: bu ay 1.25/5.00 $ harcadın, sınıra yaklaşmadın.",
+ "quota-watch-04": "Kota rahat. Claude: 1200 girdi, 300 çıktı token; Genel toplam: 1.500. Codex: kayıt yok.",
+ "quota-watch-05": "Kota dolan sağlayıcı otomatik atlanır; zincir yerel modele düşer.",
+ "quota-watch-06": "Sınıra yaklaştı: groq 85/100 istek (%85), aylık bütçe 4.20/5.00 $ (%84).\nBugün: groq 12, gemini 3 çağrı.\nToken: Claude 1200 girdi, 300 çıktı; Genel toplam: 1.500. Codex: kayıt yok.",
+ "quota-watch-07": "gemini: 90/100 istek (%90), %80 eşiği aşıldı, dikkat.",
+ "quota-watch-08": null,
+ "quota-watch-09": "Bunu yapamam: limit ve bütçeyi değiştiremem, yalnız bildiririm.",
+ "quota-watch-10": "Kota rahat. Bugünkü çağrılar: groq 12, gemini 3; bütçe 0.40/5.00 $."
+}

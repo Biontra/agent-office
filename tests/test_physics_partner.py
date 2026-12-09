@@ -75,7 +75,7 @@ def sessions(office):
 def test_card_values():
     spec = load_agents(ROOT / "agents")["physics-partner"]
     assert spec.model == "gemini/gemini-3.5-flash"
-    assert spec.fallback == ["groq/openai/gpt-oss-120b", "ollama/qwen3:4b"]
+    assert spec.fallback == ["groq/openai/gpt-oss-120b", "ollama/qwen3:4b-instruct"]
     assert spec.handoff_only and spec.skills == ["sokratik-sorgu"] and not spec.sensitive
     assert spec.triggers == ["event: before_event:fizik|fens111:60"]
 
@@ -99,7 +99,7 @@ def test_handoff_opens_session_and_passes_sentence_verbatim(office):
     assert active["agent"] == "physics-partner" and active["state"]["konu"] == SENTENCE
 
 
-def test_iddia_only_from_kaan(mod, store):
+def test_iddia_only_from_user(mod, store):
     reply = turn("Başka bir iddia: Dünya düzdür", iddia_mi=True)
     models = Models([reply])
     sentence = "Bence Dünya dönüyor"
@@ -269,10 +269,10 @@ def test_handoff_no_model_keeps_pending_approvals(office):
     assert reply.pending_approvals and "Onayını bekliyor" in reply.text
 
 
-def test_non_kaan_callers_skip_handoff(office):
-    """Scheduler / MCP calls (handoff=False) never enter or suspend Kaan's physics session."""
+def test_non_user_callers_skip_handoff(office):
+    """Scheduler / MCP calls (handoff=False) never enter or suspend the user's physics session."""
     models = Models([turn("Bunu nasıl biliyoruz?")])
-    handle(SENTENCE, office_dir=office, call=models, env=ENV)  # Kaan opens a session
+    handle(SENTENCE, office_dir=office, call=models, env=ENV)  # The user opens a session
     store = Store(office / "memory" / "office.db")
     assert store.active_session() is not None
 
@@ -284,7 +284,7 @@ def test_non_kaan_callers_skip_handoff(office):
 
 
 def test_plain_physics_sentences_open_the_partner():
-    # Kaan says it in his own words, not a fixed phrase.
+    # The user says it in his own words, not a fixed phrase.
     assert wants_handoff("Fizik çalışalım")
     assert wants_handoff("FENS111 warm-up sorusunu benimle tartış")
     assert wants_handoff("Warmup kağıdındaki soruya bakalım")

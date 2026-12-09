@@ -18,13 +18,13 @@ def test_post_task_returns_reply(tmp_path):
     office = make_office(tmp_path)
     seen = []
 
-    def fake_handle(sentence, *, office_dir, from_kaan):
+    def fake_handle(sentence, *, office_dir, from_user):
         seen.append((sentence, office_dir))
         return OfficeReply("abc", "Cevap", [], [])
 
     r = client_for(office, fake_handle).post("/task", json={"sentence": "teslime ne kaldı"})
     assert r.status_code == 200
-    assert r.json() == {"task_id": "abc", "text": "Cevap", "outputs": [], "pending_approvals": []}
+    assert r.json() == {"task_id": "abc", "text": "Cevap", "sorular": [], "outputs": [], "pending_approvals": []}
     assert seen == [("teslime ne kaldı", office)]
 
 
@@ -178,3 +178,22 @@ def test_empty_box_sends_the_example_sentence():
     html = (Path(__file__).resolve().parent.parent / "ui" / "index.html").read_text()
     assert '$("sentence").value.trim() || $("sentence").placeholder' in html
     assert '{sentence: $("sentence").value}' not in html
+
+
+def test_sensitive_task_flagged_and_panel_has_cover(tmp_path):
+    from office.agent_runner import AgentOutput
+    office = make_office(tmp_path, agents=("a", "s"), sensitive=("s",))
+    c = client_for(office, lambda s, **k: OfficeReply("t", "Aboneliğin 300 TL", [AgentOutput("s", "x")], []))
+    r = c.post("/task", json={"sentence": "abonelikler"}).json()
+    assert r["sensitive"] is True and r["text"] == "Aboneliğin 300 TL"  # text stays in the response, covered visually
+    page = c.get("/").text
+    assert ".sansur pre { filter: blur(8px)" in page  # örtü kuralı gerçekten bulanıklaştırıyor
+    assert '<div id="reply-box"><pre id="reply" hidden></pre></div>' in page  # sonuç örtü kutusunun içinde
+    assert "Hassas - göstermek için bas" in page
+
+
+def test_non_sensitive_task_not_flagged(tmp_path):
+    from office.agent_runner import AgentOutput
+    office = make_office(tmp_path, agents=("a", "s"), sensitive=("s",))
+    c = client_for(office, lambda s, **k: OfficeReply("t", "Plan", [AgentOutput("a", "x")], []))
+    assert "sensitive" not in c.post("/task", json={"sentence": "planla"}).json()

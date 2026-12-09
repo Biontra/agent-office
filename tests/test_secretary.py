@@ -84,9 +84,9 @@ def test_unknown_agent_dropped(tmp_path, store):
 
 def test_answer_kind_returns_text(tmp_path):
     office = make_office(tmp_path)
-    fake = FakeModels({"kind": "answer", "answer": "Merhaba Kaan."})
+    fake = FakeModels({"kind": "answer", "answer": "Merhaba."})
     reply = handle("selam", office_dir=office, call=fake, env=ENV)
-    assert reply.text.startswith("Merhaba Kaan.") and reply.outputs == []
+    assert reply.text.startswith("Merhaba.") and reply.outputs == []
 
 
 def test_steps_run_in_order_with_previous_context(tmp_path):
@@ -292,7 +292,7 @@ def test_remember_empty_agent_is_global(tmp_path):
     assert [(p["text"], p["agent"]) for p in prefs] == [("Kısa yaz", None)]
 
 
-def test_remember_uses_kaan_sentence_when_summary_differs(tmp_path):
+def test_remember_uses_user_sentence_when_summary_differs(tmp_path):
     office = make_office(tmp_path)
     fake = FakeModels(remember("Kullanıcı kısalığı sever"))
     reply = handle("Bundan sonra hep kısa yaz", office_dir=office, call=fake, env=ENV)

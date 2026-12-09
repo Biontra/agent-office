@@ -2,6 +2,8 @@
 
 import json
 import os
+import logging
+import time
 import uuid
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -16,17 +18,30 @@ from urllib.parse import urlsplit
 from office.agent_runner import run_agent
 from office.config import load_agents, load_office
 from office.executors import execute
-from office.scheduler import parse_trigger, start as start_scheduler
+from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
 from office.secretary import handle
+from office.sorular import azami_of, duz_soru_uyar, son_kapi
 from office.store import Store
 
 INDEX = Path(__file__).resolve().parent / "index.html"
 
 
 def _output_json(out) -> dict:
+    """Ajan başına çıktı; sorular burada yer almaz (tek liste yanıtın üst düzeyindeki "sorular")."""
     data = asdict(out)
     data.pop("sources", None)  # raw sources stay inside the office
+    data.pop("sorular", None)  # ham SORU satırları: kullanıcıya yalnız son kapıdan geçenler gider
     return data
+
+
+def _has_sensitive(reply, office_dir: Path) -> bool:
+    from office.mcp_server import _has_sensitive as check  # tek kaynak: MCP ile aynı (belirsizse hassas sayılır)
+    return check(reply, office_dir)
+
+
+def _spec_sensitive(spec) -> bool:
+    """Tek kural (onay ve tetikleyici yolları): ajan bilinmiyorsa ya da sensitive açıkça false değilse hassas."""
+    return spec is None or spec.sensitive is not False
 
 
 def _clip(text, n: int = 120) -> str:
@@ -37,7 +52,7 @@ def _clip(text, n: int = 120) -> str:
 def approval_summary(row: dict) -> str:
     """One line for the panel: what happens and to whom, read from the payload (never from the model's prose)."""
     action, p = row.get("action"), row.get("payload") or {}
-    if "istek" in p:  # keyword marker made from Kaan's own sentence
+    if "istek" in p:  # keyword marker made from the user's own sentence
         return _clip(p["istek"])
     if action == "send":
         return f"Kime: {_clip(p.get('to'), 80)} | Konu: {_clip(p.get('subject'), 80)} | {_clip(p.get('body'))}"
@@ -142,13 +157,23 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         sentence = str(body.get("sentence") or "").strip()
         if not sentence:
             raise HTTPException(400, "Boş görev")
-        reply = handler(sentence, office_dir=office_dir, from_kaan=True)
-        return {
+        started = time.monotonic()
+        reply = handler(sentence, office_dir=office_dir, from_user=True)
+        try:  # kayıt hatası kullanıcı cevabını asla bozmaz
+            store.add_conversation(sentence, getattr(reply, "kind", None), reply.text,
+                                   round((time.monotonic() - started) * 1000))
+        except Exception:
+            logging.getLogger(__name__).exception("konuşma kaydı yazılamadı")
+        result = {
             "task_id": reply.task_id,
             "text": reply.text,
+            "sorular": [q["soru"] for q in getattr(reply, "questions", None) or []],
             "outputs": [_output_json(o) for o in reply.outputs],
             "pending_approvals": reply.pending_approvals,
         }
+        if _has_sensitive(reply, office_dir):  # yalnız hassassa eklenir: panel sonucu örter, kullanıcı basınca açar
+            result["sensitive"] = True
+        return result
 
     @app.get("/approvals")
     def approvals(status: str = "pending"):
@@ -164,6 +189,12 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             raise HTTPException(409, str(exc))
         if row["status"] == "approved":
             row["result"] = execute(row, office_dir)
+            try:
+                spec = load_agents(agents_dir).get(row.get("agent"))
+            except Exception:
+                spec = None
+            if _spec_sensitive(spec):  # bilinmeyen ajan / okunamayan liste hassas sayılır (MCP ile aynı)
+                row["sensitive"] = True
         return row
 
     @app.get("/trace")
@@ -184,7 +215,23 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
 
     @app.get("/notifications")
     def notifications(unread_only: bool = False):
-        return store.notifications(unread_only)
+        rows = store.notifications(unread_only)
+        try:
+            specs = load_agents(agents_dir)
+        except Exception:
+            logging.getLogger(__name__).exception("ajan listesi okunamadı; bildirimler hassas sayılıyor")
+            specs = None
+        for row in rows:
+            detail = row.pop("detail", None)
+            # fail-closed: ajan listesi yüklenemediyse, ajan bilinmiyorsa ya da sonuç metni saklandıysa hassas.
+            # Tek istisna: detail'siz, aynı adda gerçek ajan olmayan, kalıba uyan zamanlayıcı uyarısı açık kalır.
+            system = (detail is None and specs is not None and row.get("agent") not in specs
+                      and is_system_notice(row.get("agent"), row.get("text")))
+            if not system and (detail is not None or specs is None or _spec_sensitive(specs.get(row.get("agent")))):
+                row["sensitive"] = True
+                if detail is not None:
+                    row["text"] = detail
+        return rows
 
     @app.get("/agents")
     def agents():
@@ -199,6 +246,14 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                 "skipped": [{"folder": getattr(k, "folder", str(k)), "reason": getattr(k, "reason", "yüklenemedi")}
                             for k in skipped]}
 
+    def _azami() -> int:
+        """questions.max her çağrıda o anki office.yaml'dan; dosya okunamıyorsa açılıştaki ayar (loglanır)."""
+        try:
+            return azami_of(load_office(office_dir / "office.yaml"))
+        except Exception:
+            logging.getLogger(__name__).exception("office.yaml okunamadı; açılıştaki questions.max kullanılıyor")
+            return azami_of(office)
+
     @app.post("/triggers/{agent}/run")
     def run_trigger(agent: str):
         skipped: list[str] = []
@@ -211,11 +266,33 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         task_id = uuid.uuid4().hex[:12]
         context = {"previous": [], "year": date.today().year, "trigger": True,
                    "quota": office.get("quota") or {}, "budget": office.get("budget_usd_month")}
-        out = run_agent(specs[agent], "Proaktif kontrol: Kaan'a bugün bilmesi gerekeni söyle.", context,
+        spec = specs[agent]
+        out = run_agent(spec, "Proaktif kontrol: kullanıcıya bugün bilmesi gerekeni söyle.", context,
                         store=store, task_id=task_id, env=os.environ)
-        return {"task_id": task_id, **_output_json(out)}
+        # son kapı: metin uzmanın kendisi, yalnız SORU satırları "Sorular:" bölümüne girer; tavan o anki
+        # office.yaml'dan okunur (panel açıkken değişebilir), model çağrılmaz
+        if spec.handoff_only:  # devir ajanı (physics-partner) kapı dışı: tek sorusu olduğu gibi gider
+            res = {"task_id": task_id, **_output_json(out), "sorular": []}
+            if _spec_sensitive(spec):
+                res["sensitive"] = True
+            return res
+        duz_soru_uyar(spec.name, out.text)
+        toplam = son_kapi(out.text, [(spec.name, out.sorular)], _azami(),
+                          metin_kaynagi=spec.name)
+        out.text = toplam.metin
+        result = {"task_id": task_id, **_output_json(out), "sorular": [q["soru"] for q in toplam.sorular]}
+        if _spec_sensitive(spec):
+            result["sensitive"] = True
+        return result
 
     return app
 
 
-app = create_app(Path(os.environ.get("OFFICE_DIR", ".")))
+def __getattr__(name: str):
+    """`uvicorn ui.app:app` için tembel uygulama: import anında DB açılmaz (testler gerçek DB'ye dokunmaz)."""
+    if name == "app":
+        global _app
+        if "_app" not in globals():
+            _app = create_app(Path(os.environ.get("OFFICE_DIR", ".")))
+        return _app
+    raise AttributeError(name)

@@ -1,5 +1,5 @@
 """r7: every broken agent folder is skipped (not only a bad name) in the secretary, the scheduler, the MCP
-server and the panel; a skipped folder is told to Kaan; enabled accepts only clear values; repeated steps
+server and the panel; a skipped folder is told to the user; enabled accepts only clear values; repeated steps
 keep their labels in the merge and in "Kim ne yaptı"; a preference sentence never opens an approval."""
 import asyncio
 import logging
@@ -135,7 +135,7 @@ def test_index_shows_skipped_line():
     assert "atlanan klasör: " in html and ".skipped" in html
 
 
-# 3) the skipped folder is told to Kaan
+# 3) the skipped folder is told to the user
 def test_reply_tells_skipped_folder(tmp_path):
     office = make_office(tmp_path, agents=("b",))
     _folder(office, "yaml-bozuk", BROKEN["yaml-bozuk"])

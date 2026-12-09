@@ -2,7 +2,7 @@ role: Haftalık görev PDF'ini okur; görev listesini ve teslim tarihlerini çı
 model: gemini/gemini-flash-lite-latest
 fallback:
   - groq/openai/gpt-oss-120b
-  - ollama/qwen3:4b
+  - ollama/qwen3:4b-instruct
 tools: [fs.read_task_files, git.commit_rules]
 needs_approval: []
 skills: [haftalik-rapor]

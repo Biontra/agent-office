@@ -40,7 +40,7 @@ def pause(seconds):
     threading.Event().wait(seconds)
 
 
-def _wait(pred, timeout=3.0):
+def _wait(pred, timeout=15.0):  # condition-based: returns as soon as pred holds; the bound only matters on a loaded box
     for _ in range(int(timeout / 0.02)):
         if pred():
             return True

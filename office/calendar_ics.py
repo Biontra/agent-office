@@ -33,7 +33,7 @@ def calendar_path(office_dir: Path, env=os.environ) -> Path:
     target = office_dir / "memory" / "calendar.ics"
     if not target.exists():
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(office_dir / "examples" / "calendar" / "kaan.ics", target)
+        shutil.copyfile(office_dir / "examples" / "calendar" / "ornek.ics", target)
     return target
 
 

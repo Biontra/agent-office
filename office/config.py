@@ -13,7 +13,7 @@ from office.models import is_local
 log = logging.getLogger(__name__)
 
 REQUIRED = ("role", "model")
-AGENT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")  # Kaan calls agents "@name"; "#n" and "/" stay free for labels
+AGENT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]*")  # The user calls agents "@name"; "#n" and "/" stay free for labels
 
 
 def valid_agent_name(name) -> bool:
@@ -74,7 +74,7 @@ def _name_problem(folder: str, name, agents: dict) -> str | None:
 
 class SkippedFolder(str):
     """One folder left out by a lenient load. As a string it is the full reason (old callers read it so);
-    .folder is the folder name, .reason a short fixed reason (no text from the file) for Kaan's screens."""
+    .folder is the folder name, .reason a short fixed reason (no text from the file) for the user's screens."""
 
     def __new__(cls, folder: str, reason: str, detail: str):
         obj = super().__new__(cls, detail)

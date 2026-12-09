@@ -22,10 +22,27 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 CREATE TABLE IF NOT EXISTS notifications (
     id INTEGER PRIMARY KEY, ts TEXT NOT NULL, agent TEXT, text TEXT, task_id TEXT,
-    read INTEGER NOT NULL DEFAULT 0
+    read INTEGER NOT NULL DEFAULT 0, detail TEXT
 );
 CREATE TABLE IF NOT EXISTS seen (key TEXT PRIMARY KEY, ts TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS conversations (
+    id INTEGER PRIMARY KEY, created_at TEXT NOT NULL, istek TEXT, kind TEXT, cevap TEXT,
+    soru_isareti INTEGER NOT NULL DEFAULT 0, sure_ms INTEGER
+);
 """
+
+BUSY_TIMEOUT_MS = 15000  # başka bağlantı yazarken "database is locked" yerine bu kadar bekle
+
+
+class _ClosingConnection(sqlite3.Connection):
+    """`with` bloğu biter bitmez commit (hata varsa rollback) ve close: bağlantı açık kalmaz."""
+
+    def __exit__(self, exc_type, exc, tb):
+        try:
+            return super().__exit__(exc_type, exc, tb)
+        finally:
+            self.close()
+
 
 def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
@@ -37,11 +54,30 @@ class Store:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with self._conn() as c:
             c.executescript(SCHEMA)
+            cols = {r["name"] for r in c.execute("PRAGMA table_info(notifications)")}
+            if "detail" not in cols:  # eski veritabanı: hassas sonuç metni için boş sütun eklenir
+                try:
+                    c.execute("ALTER TABLE notifications ADD COLUMN detail TEXT")
+                except sqlite3.OperationalError as exc:  # aynı anda açılan öteki Store önce ekledi: zararsız
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
 
     def _conn(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.db_path)
+        # timeout= SQLite busy_timeout'u kendisi kurar: ayrı PRAGMA yok, kurulumda düşüp sızan bağlantı yok
+        conn = sqlite3.connect(self.db_path, timeout=BUSY_TIMEOUT_MS / 1000, factory=_ClosingConnection)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def add_conversation(self, istek: str, kind: str | None, cevap: str, sure_ms: int) -> int:
+        cevap = cevap or ""
+        from office.secretary import soru_sayisi  # geç import: secretary store'u içe aktarıyor
+        with self._conn() as c:
+            cur = c.execute(
+                "INSERT INTO conversations (created_at, istek, kind, cevap, soru_isareti, sure_ms)"
+                " VALUES (?,?,?,?,?,?)",
+                (_now(), istek, kind or "bilinmiyor", cevap, soru_sayisi(cevap), int(sure_ms)),
+            )
+            return cur.lastrowid
 
     def log_trace(self, task_id: str, agent: str, model: str, tokens_in: int, tokens_out: int,
                   seconds: float, cost_usd: float, status: str) -> None:
@@ -121,7 +157,7 @@ class Store:
                 raise KeyError(approval_id)
 
     # --- persistent preferences ---
-    def add_preference(self, text: str, agent: str | None = None, source: str = "kaan") -> int:
+    def add_preference(self, text: str, agent: str | None = None, source: str = "user") -> int:
         with self._conn() as c:
             cur = c.execute("INSERT INTO preferences (ts, agent, text, source) VALUES (?,?,?,?)",
                             (_now(), agent, text, source))
@@ -180,10 +216,11 @@ class Store:
                           (json.dumps(state, ensure_ascii=False), session_id))
 
     # --- notifications ---
-    def add_notification(self, agent: str, text: str, task_id: str) -> int:
+    def add_notification(self, agent: str, text: str, task_id: str, detail: str | None = None) -> int:
+        """detail: yalnız panelde örtülü gösterilen hassas sonuç metni; masaüstü bildirimine gitmez."""
         with self._conn() as c:
-            cur = c.execute("INSERT INTO notifications (ts, agent, text, task_id, read) VALUES (?,?,?,?,0)",
-                            (_now(), agent, text, task_id))
+            cur = c.execute("INSERT INTO notifications (ts, agent, text, task_id, read, detail) VALUES (?,?,?,?,0,?)",
+                            (_now(), agent, text, task_id, detail))
             return cur.lastrowid
 
     def notifications(self, unread_only: bool = False) -> list[dict]:

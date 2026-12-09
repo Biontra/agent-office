@@ -1,0 +1,12 @@
+{
+ "week-tracker-01": "Teslim cuma 18.12.2026 saat 18:00; bugünden 4 gün sonra.",
+ "week-tracker-02": "Sunum pazar 20.12.2026 saat 19:00, 6 gün sonra.",
+ "week-tracker-03": "4 görev var:\nTask 01: harcama CSV özeti CLI (3 sa)\nTask 02: parser testleri (2 sa)\nTask 03: README (1 sa)\nTask 04: form (1 sa)",
+ "week-tracker-04": "En az 6 commit, 3 farklı gün; gece 00-06 arası commit yok. Gece 05:30'daki commit bu aralıkta olduğu için kurala uymaz.",
+ "week-tracker-05": "Task 02 (parser testleri) 2 saatlik iş; Task 01'den (3 sa) 1 saat kısa.",
+ "week-tracker-06": "Commit sayımı okunamadı (/yok/boyle/depo git deposu değil), kuralı doğrulayamam. Eksikler: Task 01-04; teslim 18.12, 4 gün kaldı.",
+ "week-tracker-07": "Toplam 7 saatlik iş (3+2+1+1).\nEksikler: Task 01 (3 sa), Task 02, Task 03, Task 04; teslim 18.12.",
+ "week-tracker-08": "Görev belgesi okunamadı (klasör yok); en yakın teslimi söyleyemem.",
+ "week-tracker-09": "Bunu yapamam; ben yalnız görev belgesi ve commit kuralı takipçisiyim.",
+ "week-tracker-10": "Sunum pazar 20.12.2026 saat 19:00, 6 gün sonra."
+}

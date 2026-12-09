@@ -204,9 +204,9 @@ def test_sensitive_notification_hides_content(tmp_path):
     office = make(tmp_path, {"inbox": {"triggers": ["cron: */15 * * * *"], "sensitive": True}})
     note = Notifier()
     run_tick(office, datetime(2026, 12, 7, 9, 15), Recorder(text="Banka: 4000 TL ödeme"), note)
-    assert note.sent == [("inbox", "Yeni sonuç hazır, panele bak.")]
+    assert note.sent == [("inbox", "Yeni sonuç hazır.")]
     stored = Store(office / "memory" / "office.db").notifications()
-    assert "4000" not in stored[0]["text"] and stored[0]["text"] == "Yeni sonuç hazır, panele bak."
+    assert "4000" not in stored[0]["text"] and stored[0]["text"] == "Yeni sonuç hazır."
 
 
 def test_long_body_truncated(tmp_path):
@@ -313,7 +313,7 @@ def test_briefing_with_sensitive_output_hides_content(tmp_path):
         return OfficeReply("tid", "Aboneliğin 300 TL", [AgentOutput(agent="inbox", text="x")], [])
 
     run_tick(office, MON_8, secretary=sec, notifier=note)
-    assert note.sent == [("secretary", "Yeni sonuç hazır, panele bak.")]
+    assert note.sent == [("secretary", "Yeni sonuç hazır.")]
 
 
 def test_tick_error_becomes_notification(tmp_path):

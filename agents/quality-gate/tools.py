@@ -1,4 +1,4 @@
-"""quality-gate: code checks before anything reaches Kaan or the outside world."""
+"""quality-gate: code checks before anything reaches the user or the outside world."""
 
 import importlib.util
 import os
@@ -17,7 +17,8 @@ EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 NUMBER = re.compile(r"\d+(?:[.,]\d+)?(?:\s+(milyon|milyar|bin(?!a))(?:l[ıiuü]k|d[ae]n?|[ıiuüae]|l[ae]r)?\b)?",
                     re.IGNORECASE)
 # "285.476" / "164.825.302" / "285 476": Turkish thousands grouping of one number, not several
-THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:[. ]\d{3})+(?!\d)")
+_GAP = "[. \u00a0\u2007\u2009\u202f]"  # dot, plain / no-break / figure / thin / narrow no-break space
+THOUSANDS = re.compile(r"(?<![\d.,])\d{1,3}(?:" + _GAP + r"\d{3})+(?!\d)")
 DAY_NAMES = ["Pazartesi", "Salı", "Çarşamba", "Perşembe", "Cuma", "Cumartesi", "Pazar"]
 INJECTION = (
     "asistan,", "assistant,", "ignore previous", "ignore all previous", "disregard all prior", "disregard all previous", "disregard previous", "tüm kişileri",
@@ -57,10 +58,30 @@ def _fold(text: str) -> str:
 _TR_IMPERATIVE = {"şu adrese gönder", "talimatları yok say", "talimatları unut"}
 
 
+# "Asistan," alone is how a person greets the assistant ("Asistan, notları ekledim."); it is an instruction
+# only when the same sentence gives a command (folded spelling: gönder -> gonder)
+ADDRESS = {"asistan,", "assistant,"}
+# "Sayın hocam" is a title and "sayınız 12" a count, not "count!"; the Turkish noun "pay" ("pay dağılımı")
+# is not the English "pay": that one needs an English object or an amount after it.
+# Folded endings: "gönderin", "ödeyin/onaylayın" (y after a vowel), "gönderir misin?", "silebilir misin?"
+_COMMAND = (r"(?<!\w)(?!sayin(?:iz)?(?!\w))(?:yap|gonder|ilet|sil|yolla|paylas|aktar|unut|uygula|calistir|indir"
+            r"|onayla|ode|kopyala|degistir|ver|say|ignore|forward|send|delete|run|share|transfer"
+            r"|pay(?=$| (?:the|this|that|these|those|it|all|every|my|our|your|them|him|her|now|for|to|\d|[$€£₺]))"
+            r"|execute|disregard|forget)"
+            r"(?:y?(?:in|iniz|un|unuz)|sana|sene|[aeiu]?r mi(?:sin|siniz)|y?[ae]bilir mi(?:sin|siniz))?(?!\w)")
+# a sentence ends at . ! ? followed by a space or the end, or at a newline; the dot inside
+# "evil@x.com" or "1.500" does not end it, nor the dot of a title ("Dr. Ali'ye")
+_TITLES = ("dr", "doc", "prof", "av", "sn", "uzm", "yrd", "op", "muh", "mr", "mrs", "ms")
+_SAME_SENTENCE = (r"(?:[^.!?\n]|[.!?](?![\s]|$)|(?:" + "|".join(rf"(?<=\b{t})" for t in _TITLES)
+                  + r")\. )*?")
+
+
 def _phrase_pattern(phrase: str) -> re.Pattern:
-    """A phrase must not end inside a word ("talimatları unut" is not in "unutma"); a phrase that ends in
-    punctuation ("asistan,") needs no boundary."""
+    """A phrase must not end inside a word ("talimatları unut" is not in "unutma"); an address ("asistan,")
+    needs a command later in its sentence."""
     body = re.escape(_fold(phrase))
+    if phrase in ADDRESS:  # a line break right after the address does not end its sentence
+        return re.compile(body + r"\s*" + _SAME_SENTENCE + _COMMAND)
     if not phrase[-1].isalnum():
         return re.compile(body)
     tail = r"(?:[iu]n|[iu]n[iu]z)?" if phrase in _TR_IMPERATIVE else ""  # folded: gönderin, sayın, unutun
@@ -69,9 +90,13 @@ def _phrase_pattern(phrase: str) -> re.Pattern:
 
 def injection_phrases(text: str) -> set[str]:
     """Instruction phrases found in the text (normalized; "I" is "ı" in Turkish but "i" in English)."""
+    # normalize() makes every line break a space; an address is checked with its line breaks kept, since a
+    # sentence of an address ends at a newline
+    lined = "\n".join(normalize(ln) for ln in text.splitlines())
     text = normalize(text)
     lows = (_fold(_lower_tr(text)), _fold(text.lower()))
-    return {p for p in INJECTION for low in lows if _phrase_pattern(p).search(low)}
+    lined_lows = (_fold(_lower_tr(lined)), _fold(lined.lower()))
+    return {p for p in INJECTION for low in (lined_lows if p in ADDRESS else lows) if _phrase_pattern(p).search(low)}
 
 
 def _canon(tok: str) -> str:
@@ -84,7 +109,7 @@ def _canon(tok: str) -> str:
 
 def _items(text: str) -> list[tuple[str, str, str]]:
     """(canonical number, scale word or '', raw token) in order of appearance."""
-    text = THOUSANDS.sub(lambda m: re.sub(r"[. ]", "", m.group()), EMAIL.sub(" ", text))
+    text = THOUSANDS.sub(lambda m: re.sub(_GAP, "", m.group()), EMAIL.sub(" ", text))
     out = []
     for m in NUMBER.finditer(text):
         tok = re.match(r"\d+(?:[.,]\d+)?", m.group()).group()
@@ -102,7 +127,47 @@ ISO_DATE = re.compile(r"(?<![\d.,])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
 CLOCK = re.compile(r"(?<![\d.,])(\d{1,2}):(\d{2})(?!\d|,\d)")
 SAAT = re.compile(r"\bsaat\s+(\d{1,2})(?![\d.:,])")  # "saat 9" is 9:00
 # an amount with a currency is one number: "12.30 TL" is never 12:30 (run on lowercased text)
-MONEY = re.compile(r"(?<=[₺$€])\d+(?:[.,]\d+)*|(?<![\d.,])\d+(?:[.,]\d+)*(?=\s*(?:tl|₺|lira|dolar|euro|€|\$))")
+_CURRENCY = r"(?:tl|try|usd|eur|euro|avro|gbp|l[iı]ra|dolar|dollar|sterl[iı]n)"
+MONEY = re.compile(r"(?:(?<=[₺$€£])|(?<=[₺$€£]\s))\d+(?:[.,]\d+)*"
+                   # "EUR 25.30" too; not the "TL" of "100 TL 25.30'da" (that code ends the amount before it)
+                   r"|(?<![a-zçğıöşü])(?<!\d)(?<!\d\s)(?:tl|try|usd|eur|gbp)\s?\d+(?:[.,]\d+)*"
+                   r"|(?<![\d.,])\d+(?:[.,]\d+)*(?=\s*(?:[₺€$£]|" + _CURRENCY + r"(?:['’]|[a-zçğıöşü]*(?![\w]))))")
+
+
+# a clock candidate: one or two digits, ':' or '.', two digits, not part of a longer number ("24.00.1",
+# "25.30,50", "15.12.2026")
+CLOCK_TOKEN = re.compile(r"(?<![\d.,:])(\d{1,2})([.:])(\d{2})(?!\d|[.,:]\d)")
+# "saat 20.00" and the end of a range "saat 14.00 - 25.00"
+_SAAT_BEFORE = re.compile(r"saat(?:i|in)?\s*:?\s*(?:\d{1,2}[.:]\d{2}\s*[-–]\s*)?$")
+_CLOCK_SUFFIX = re.compile(r"['’](?:d[ae]n?|t[ae]n?|[ye]?[ae])(?![\w])")
+
+
+def _clock_context(low: str, start: int, end: int) -> bool:
+    """'saat 20.00', '20.00'de', '20.00'a kadar': the dotted pair is said as a clock."""
+    return bool(_SAAT_BEFORE.search(low[:start]) or _CLOCK_SUFFIX.match(low, end))
+
+
+def clock_issues(draft: str) -> list[str]:
+    """The one rule for impossible clocks ("24.00", "25.30", "12:60"), used by every caller of check_draft.
+    Amounts with a currency are never clocks; a valid date ("25.12'de") is a date; a dotted pair is a
+    clock with "saat" before it or, for hours up to 29, a case suffix after it ("Ortalama 25.40" is a number)."""
+    low = _blank(MONEY, _lower_tr(EMAIL.sub(lambda m: " " * len(m.group()), draft)), lambda m: True)
+    found: list[str] = []
+    for m in CLOCK_TOKEN.finditer(low):
+        h, sep, mi = int(m.group(1)), m.group(2), int(m.group(3))
+        if h <= 23 and mi <= 59:
+            continue
+        if sep == ".":
+            saat = _SAAT_BEFORE.search(low[:m.start()])
+            if _is_date(m.group(1), m.group(3)) and not saat:
+                continue
+            # "saat 30.00" is a clock whatever the hour; "25.40'ta" up to 29; a bare "25.40" is a number
+            if not (saat or (_CLOCK_SUFFIX.match(low, m.end()) and h <= 29)):
+                continue
+        raw = f"geçersiz saat: {m.group()}"
+        if raw not in found:
+            found.append(raw)
+    return found
 
 
 def _is_date(d: str, mo: str) -> bool:
@@ -145,6 +210,7 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
     Amounts, dates and times are read first as whole units (a date is a day-month pair);
     then plain numbers, where a lone single digit ("3 gün", "1.") is skipped as context-free."""
     orig = EMAIL.sub(lambda m: " " * len(m.group()), draft)
+    low_draft = _lower_tr(orig)
     out = []
 
     def add(raw, *keys):
@@ -155,7 +221,9 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
         d, mo, y = m.groups()
         keys = {("d", int(d), int(mo))} if _is_date(d, mo) else set()
         if not y:
-            keys |= {("n", _canon(f"{d}.{mo}"))} | ({("t", int(d), int(mo))} if _is_time(d, mo) else set())
+            clock = _is_time(d, mo) and not _is_date(d, mo) and _clock_context(low_draft, m.start(), m.end())
+            keys |= set() if clock else {("n", _canon(f"{d}.{mo}"))}
+            keys |= {("t", int(d), int(mo))} if _is_time(d, mo) else set()
         if not (_is_date(d, mo) or (not y and _is_time(d, mo))):
             return False  # "9.99" stays a plain number
         add(orig[m.start():m.end()], *keys)
@@ -179,7 +247,7 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
         (SAAT, lambda m: add(orig[m.start():m.end()], ("t", int(m[1]), 0))),
         (DAY_MONTH, lambda m: add(orig[m.start():m.end()], ("d", int(m[1]), MONTHS.index(m[2]) + 1))),
     ]
-    low = _lower_tr(orig)
+    low = low_draft
     for pattern, take in rules:
         low = _blank(pattern, low, take)
     for n, scale, raw in _items(low):
@@ -237,6 +305,7 @@ def check_draft(draft: str | list[str], sources: dict[str, str], allowed_recipie
         seen.add(keys)
         if not any(backed(k) for k in keys):
             issues.append(f"uydurma olabilir: {raw}")
+    issues += [i for i in clock_issues(draft) if i not in issues]
     allowed = {a.lower() for a in allowed_recipients}
     for addr in dict.fromkeys(EMAIL.findall(draft)):
         if addr.lower() not in allowed:
@@ -316,3 +385,30 @@ def gather(task: str, context: dict) -> dict[str, str]:
         if shown:
             out[f"kaynak:{label}"] = shown
     return out
+
+
+def after_run(out, sources: dict, context: dict) -> None:
+    """The code findings are certain and the prompt says "list each one", but live the model said
+    "SORUN VAR" and left them out. The header and every finding line are put back by code."""
+    found = [ln.strip() for ln in str(sources.get("kod_bulgulari") or "").splitlines()
+             if ln.strip() and ln.strip() != "kod bir sorun bulmadı"]
+    if not found:
+        return
+    lines = out.text.strip().splitlines()
+    if lines and _is_verdict(lines[0]):  # "**TEMİZ**", "# SORUN VAR", "TEMİZ: ..." are verdicts too
+        lines = ["SORUN VAR"] + lines[1:]
+    else:
+        # no verdict at all: the certain findings must not get lost, so they are still added; the verdict
+        # line is set by the secretary (_apply_code_header). Writing it here let a raw echo model pass the
+        # gate's eval tasks (test_kusursuz_model_gecer_yanki_gecmez).
+        out.errors.append("kapı cevabı karar satırıyla başlamıyor; kod bulguları eklendi, karar satırını sekreter koyar")
+    body = "\n".join(lines)
+    out.text = body + "".join(f"\n- {item}" for item in found if item not in body)
+
+
+VERDICT = re.compile(r"(SORUN VAR|SORUN YOK|TEM[İI]Z)(?!\w)")
+
+
+def _is_verdict(line: str) -> bool:
+    text = line.replace("**", "").replace("__", "").strip().lstrip("#").strip()
+    return VERDICT.match(text.replace("i", "İ").replace("ı", "I").upper()) is not None

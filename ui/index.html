@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>agent-office</title>
 <style>
+  .sansur { position: relative; cursor: pointer; }
+  .sansur pre { filter: blur(8px); user-select: none; }
+  .sansur::after { content: "Hassas - göstermek için bas"; position: absolute; inset: 0; display: flex;
+    align-items: center; justify-content: center; font-weight: 600; background: rgba(255,255,255,.55); }
+  .sansur.acik pre { filter: none; user-select: text; }
+  .sansur.acik::after { display: none; }
   body { font: 16px/1.5 -apple-system, system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #1d1d1f; }
   h1 { font-size: 1.3rem; margin-bottom: .2rem; } h2 { font-size: 1.05rem; margin-top: 2rem; }
   textarea { width: 100%; font: inherit; padding: .5rem; box-sizing: border-box; }
@@ -23,7 +29,7 @@
   <textarea id="sentence" rows="3" placeholder="Cuma teslimine ne kaldı ve repolarımda bekleyen iş var mı?"></textarea>
   <p><button type="submit">Gönder</button> <span id="busy" class="muted"></span></p>
 </form>
-<pre id="reply" hidden></pre>
+<div id="reply-box"><pre id="reply" hidden></pre></div>
 
 <h2>Onay bekleyenler</h2>
 <table><thead><tr><th>#</th><th>Ne</th><th>Ayrıntı (ne, kime)</th><th>Ajan</th><th>Kaynak</th><th>Neden</th><th></th></tr></thead><tbody id="approvals"></tbody></table>
@@ -70,9 +76,30 @@ async function loadPrefs() {
 }
 async function loadNotes() {
   const rows = await api("/notifications");
-  $("notes").innerHTML = rows.slice().reverse().map((n) => `<tr><td>${esc(n.ts)}</td><td>${esc(n.agent)}</td><td>${esc(n.text)}</td></tr>`).join("") || `<tr><td colspan="3" class="muted">Yok</td></tr>`;
+  const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
+  const trs = rows.slice().reverse().map((n) => {
+    const tr = document.createElement("tr");
+    const msg = document.createElement("td");
+    if (n.sensitive) {  // hassas: sonuçtaki gibi bulanık örtü (.sansur), tıklayınca açılır; metin textContent ile
+      const box = document.createElement("div"), pre = document.createElement("pre");
+      pre.textContent = n.text; box.className = "sansur"; box.appendChild(pre);
+      box.addEventListener("click", () => box.classList.add("acik"));
+      msg.appendChild(box);
+    } else msg.textContent = n.text;
+    tr.append(cell(n.ts), cell(n.agent), msg);
+    return tr;
+  });
+  if (!trs.length) {
+    const tr = document.createElement("tr"), td = cell("Yok");
+    td.className = "muted"; td.colSpan = 3; tr.appendChild(td); trs.push(tr);
+  }
+  $("notes").replaceChildren(...trs);
 }
-function show(text) { $("reply").hidden = false; $("reply").textContent = text; }
+function show(text, sensitive) {
+  $("reply").hidden = false; $("reply").textContent = text;
+  $("reply-box").className = sensitive ? "sansur" : "";  // hassas: bulanık örtü, tıklayınca aynı sayfada açılır
+}
+$("reply-box").addEventListener("click", () => $("reply-box").classList.add("acik"));
 $("task").addEventListener("submit", async (e) => {
   e.preventDefault();
   $("busy").textContent = "Çalışıyor…";
@@ -80,7 +107,7 @@ $("task").addEventListener("submit", async (e) => {
     const sentence = $("sentence").value.trim() || $("sentence").placeholder;
     $("sentence").value = sentence;
     const r = await api("/task", {sentence});
-    show(r.text); await loadTrace(r.task_id);
+    show(r.text, r.sensitive); await loadTrace(r.task_id);
   } catch (err) { show("Hata: " + err.message); }
   $("busy").textContent = ""; loadApprovals(); loadPrefs(); loadNotes();
 });
@@ -89,14 +116,14 @@ document.addEventListener("click", async (e) => {
   if (b.dataset.id) {
     try {
       const r = await api(`/approvals/${b.dataset.id}`, {approved: b.dataset.ok === "1"});
-      show(r.status === "approved" ? `Onaylandı: ${r.result || ""}` : "Reddedildi.");
+      show(r.status === "approved" ? `Onaylandı: ${r.result || ""}` : "Reddedildi.", r.sensitive);
     } catch (err) { show("Hata: " + err.message); }
     loadApprovals();
   }
   if (b.dataset.pref) { await fetch(`/preferences/${b.dataset.pref}`, {method: "DELETE"}); loadPrefs(); }
   if (b.dataset.run) {
     b.disabled = true;
-    try { const r = await api(`/triggers/${b.dataset.run}/run`, {}); show(`${r.agent}:\n${r.text}`); await loadTrace(r.task_id); }
+    try { const r = await api(`/triggers/${b.dataset.run}/run`, {}); show(`${r.agent}:\n${r.text}`, r.sensitive); await loadTrace(r.task_id); }
     catch (err) { show("Hata: " + err.message); }
     b.disabled = false; loadApprovals();
   }

@@ -141,12 +141,24 @@ def _render(mail: Mail) -> str:
 
 
 def gather(task: str, context: dict) -> dict[str, str]:
+    """A mailbox that cannot be read is not an empty one: the answer is "okunamadı", the model never runs
+    (it made up ten mails)."""
+    try:
+        return _gather(task, context)
+    except Exception as exc:  # InboxError carries no credentials; other errors only a path or a type
+        return {"_skip_model": "1", "_metin": f"okunamadı: {exc}" if isinstance(exc, InboxError)
+                else f"okunamadı: {type(exc).__name__}: {exc}"}
+
+
+def _gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
     if env.get("IMAP_HOST") and env.get("IMAP_USER") and env.get("IMAP_PASSWORD"):
         factory = context.get("imap_factory") or verified_imap
         mails = read_imap(env["IMAP_HOST"], env["IMAP_USER"], env["IMAP_PASSWORD"], imap_factory=factory)
     else:
         folder = context.get("inbox_dir") or env.get("INBOX_DIR") or _office_dir(context) / "examples" / "inbox"
+        if not Path(folder).is_dir():
+            raise InboxError(f"mail klasörü yok ({folder})")
         mails = read_folder(Path(folder))
     important = list(load_contacts(_office_dir(context)).values())
     ranked = sorted(mails, key=lambda m: (priority(m, important), m.date), reverse=True)

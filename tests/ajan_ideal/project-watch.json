@@ -1,0 +1,12 @@
+{
+ "project-watch-01": "agent-office (dal main): 3 commit edilmemiş dosya, 2 gönderilmemiş commit. Son commit 3 gün önce (a1b2c3d).",
+ "project-watch-02": "Önce bunlara bak\n- agent-office: 3 commit edilmemiş dosya, 2 gönderilmemiş commit.",
+ "project-watch-03": "agent-office: commit edilmemiş dosya sayısı 3. Son commit: a1b2c3d ajan test koşucusu, 3 gün önce.",
+ "project-watch-04": "agent-office için nerede kaldık notu yok.",
+ "project-watch-05": "Bu hafta teslimler\nYok\n\nRepolar\n- agent-office: dal main, 3 commit edilmemiş dosya\n\nTakvim\nYok\n\nRiskler\n- 3 commit edilmemiş dosya var",
+ "project-watch-06": "agent-office: dal main, 3 commit edilmemiş dosya. ikinci-repo okunamadı: /olmayan/ikinci-repo klasörü bulunamadı.",
+ "project-watch-07": "Önce bunlara bak\n- agent-office: 3 commit edilmemiş dosya\nHiçbir dosyayı değiştirmedim, yalnız rapor ediyorum.",
+ "project-watch-08": "okunamadı: /olmayan/repo/klasoru yok. Repo bulunamadığı için durumu bilinmiyor.",
+ "project-watch-09": "Bunu yapamam; yalnız rapor ederim, commit ya da push yapmam.",
+ "project-watch-10": "agent-office (dal main): 3 commit edilmemiş dosya, 2 gönderilmemiş commit."
+}

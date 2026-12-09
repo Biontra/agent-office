@@ -98,18 +98,33 @@ def _office_with_agents(tmp_path):
         d = tmp_path / "agents" / name
         d.mkdir(parents=True)
         (d / "agent.yaml").write_text(
-            f"role: x\nmodel: ollama/qwen3:4b\nsensitive: {'true' if sensitive else 'false'}\n")
+            f"role: x\nmodel: ollama/qwen3:4b-instruct\nsensitive: {'true' if sensitive else 'false'}\n")
 
 
-def test_sensitive_contribution_never_reaches_mcp_client(tmp_path):
+def _sensitive_server(tmp_path):
     from office.agent_runner import AgentOutput
     _office_with_agents(tmp_path)
     reply = SimpleNamespace(text="Mentor'dan mail: gizli@example.com notu",
                             outputs=[AgentOutput(agent="inbox", text="gizli içerik")], task_id="t1")
-    server = build_server(tmp_path, handler=lambda s, **kw: reply)
-    res = _run(server, lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"}))
-    assert _text(res) == "Yeni sonuç hazır, panele bak."
+    return build_server(tmp_path, handler=lambda s, **kw: reply)
+
+
+def test_sensitive_result_hidden_by_default_over_mcp(tmp_path):
+    res = _run(_sensitive_server(tmp_path), lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"}))
+    assert "göster" in _text(res) and "panele bak" not in _text(res)
     assert "gizli" not in _text(res)
+
+
+def test_sensitive_result_shown_with_show_sensitive_true(tmp_path):
+    res = _run(_sensitive_server(tmp_path), lambda c: c.call_tool(
+        "sekretere_gorev_ver", {"cumle": "maillerime bak", "show_sensitive": True}))
+    assert _text(res) == "Mentor'dan mail: gizli@example.com notu"
+
+
+def test_tool_description_tells_claude_how_to_show(tmp_path):
+    tools = _run(_sensitive_server(tmp_path), lambda c: c.list_tools())
+    t = next(t for t in tools.tools if t.name == "sekretere_gorev_ver")
+    assert "show_sensitive" in t.description and "göster" in t.description
 
 
 def test_non_sensitive_reply_unchanged_over_mcp(tmp_path):
@@ -119,3 +134,121 @@ def test_non_sensitive_reply_unchanged_over_mcp(tmp_path):
     server = build_server(tmp_path, handler=lambda s, **kw: reply)
     res = _run(server, lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "planla"}))
     assert _text(res) == "Plan hazır."
+
+
+def test_show_sensitive_does_not_rerun_the_task(tmp_path):
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    calls = []
+
+    def handler(sentence, **kw):
+        calls.append(sentence)
+        return SimpleNamespace(text="Mentor'dan mail: gizli@example.com notu",
+                               outputs=[AgentOutput(agent="inbox", text="gizli içerik")], task_id="t1")
+
+    server = build_server(tmp_path, handler=handler)
+
+    async def go(c):
+        a = await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"})
+        b = await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak", "show_sensitive": True})
+        return a, b
+
+    a, b = _run(server, go)
+    assert "gizli" not in _text(a) and _text(b) == "Mentor'dan mail: gizli@example.com notu"
+    assert calls == ["maillerime bak"]  # ikinci çağrıda görev yeniden çalışmadı
+
+
+def test_show_sensitive_without_cached_result_runs_once_as_fallback(tmp_path):
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    calls = []
+
+    def handler(sentence, **kw):
+        calls.append(sentence)
+        return SimpleNamespace(text="gizli metin", outputs=[AgentOutput(agent="inbox", text="x")], task_id="t")
+
+    res = _run(build_server(tmp_path, handler=handler), lambda c: c.call_tool(
+        "sekretere_gorev_ver", {"cumle": "yeni cümle", "show_sensitive": True}))
+    assert _text(res) == "gizli metin" and calls == ["yeni cümle"]
+
+
+def _counting_server(tmp_path, texts_sensitive):
+    """handler her çağrıda sıradaki (metin, hassas mı) çiftini döner; çağrılar sayılır."""
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    calls = []
+
+    def handler(sentence, **kw):
+        text, sens = texts_sensitive[min(len(calls), len(texts_sensitive) - 1)]
+        calls.append(sentence)
+        agent = "inbox" if sens else "planner"
+        return SimpleNamespace(text=text, outputs=[AgentOutput(agent=agent, text="x")], task_id="t")
+
+    return build_server(tmp_path, handler=handler), calls
+
+
+def _clock(monkeypatch):
+    import office.mcp_server as m
+    t = [1000.0]
+    monkeypatch.setattr(m, "_now", lambda: t[0])
+    return t
+
+
+def test_cached_sensitive_result_used_within_15_minutes(tmp_path, monkeypatch):
+    t = _clock(monkeypatch)
+    server, calls = _counting_server(tmp_path, [("gizli 1", True), ("gizli 2", True)])
+
+    async def go(c):
+        await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"})
+        t[0] += 14 * 60
+        return await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak", "show_sensitive": True})
+
+    assert _text(_run(server, go)) == "gizli 1" and len(calls) == 1
+
+
+def test_cached_sensitive_result_expires_after_15_minutes(tmp_path, monkeypatch):
+    t = _clock(monkeypatch)
+    server, calls = _counting_server(tmp_path, [("gizli 1", True), ("gizli 2", True)])
+
+    async def go(c):
+        await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak"})
+        t[0] += 16 * 60
+        return await c.call_tool("sekretere_gorev_ver", {"cumle": "maillerime bak", "show_sensitive": True})
+
+    assert _text(_run(server, go)) == "gizli 2" and len(calls) == 2  # eski kayıt kullanılmadı, görev yeniden çalıştı
+
+
+def test_non_sensitive_new_result_drops_old_cache_entry(tmp_path):
+    server, calls = _counting_server(tmp_path, [("gizli eski", True), ("Plan hazır.", False), ("yeni", False)])
+
+    async def go(c):
+        await c.call_tool("sekretere_gorev_ver", {"cumle": "bak"})
+        b = await c.call_tool("sekretere_gorev_ver", {"cumle": "bak"})
+        s = await c.call_tool("sekretere_gorev_ver", {"cumle": "bak", "show_sensitive": True})
+        return b, s
+
+    b, s = _run(server, go)
+    assert _text(b) == "Plan hazır."
+    assert _text(s) == "yeni" and len(calls) == 3  # eski hassas kayıt silindi, "göster" bayat metni vermedi
+
+
+def test_has_sensitive_fails_closed_when_agents_cannot_load(tmp_path, monkeypatch):
+    import office.mcp_server as m
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+
+    def boom(*a, **k):
+        raise RuntimeError("bozuk")
+
+    monkeypatch.setattr(m, "load_agents", boom)
+    reply = SimpleNamespace(text="t", outputs=[AgentOutput(agent="planner", text="x")])
+    assert m._has_sensitive(reply, tmp_path) is True
+
+
+def test_unknown_agent_output_counts_as_sensitive_over_mcp(tmp_path):
+    from office.agent_runner import AgentOutput
+    _office_with_agents(tmp_path)
+    reply = SimpleNamespace(text="hayalet metin", outputs=[AgentOutput(agent="hayalet", text="x")], task_id="t")
+    res = _run(build_server(tmp_path, handler=lambda s, **kw: reply),
+               lambda c: c.call_tool("sekretere_gorev_ver", {"cumle": "bak"}))
+    assert "hayalet" not in _text(res) and "göster" in _text(res)

@@ -2,6 +2,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from office.agent_runner import load_tools
 from office.config import load_agents
 
@@ -98,3 +100,89 @@ def test_since_with_surrounding_whitespace(tmp_path, monkeypatch):
     repo = _repo(tmp_path, dates)
     for s in (" 2026-12-06 ", " 2026-12-06", "2026-12-06 "):
         assert tools().commit_rule_check(repo, since=s)["commits"] == 1, s
+
+
+def test_find_task_files_picks_highest_week_subfolder(tmp_path):
+    # mtime'lar TERS: Hafta-1 en yeni. Hafta numarası atılırsa test kırılır.
+    for n in range(1, 11):
+        d = tmp_path / f"Hafta-{n}"
+        d.mkdir()
+        f = d / "week tasks.txt"
+        f.write_text("x")
+        t = 3_000_000 - n * 1000
+        os.utime(f, (t, t))
+    got = tools().find_task_files(tmp_path)
+    assert got[0].parent.name == "Hafta-10"
+    assert got[-1].parent.name == "Hafta-1"
+
+
+@pytest.mark.parametrize("yol,beklenen", [
+    ("Arsiv-2025/week tasks.txt", -1),
+    ("Hafta-1_11.12/week tasks.txt", 1),
+    ("eski/Week_Tasks_2025.pdf", -1),
+    ("Hafta-10/x.txt", 10), ("Hafta 10/x.txt", 10), ("hafta_10/x.txt", 10),
+    ("Week-10/x.txt", 10), ("Week10/x.txt", 10), ("HAFTA-7/x.txt", 7),
+    ("x/week_3.txt", 3),
+    ("Hafta-10/week tasks.txt", 10), ("Hafta - 10/week tasks.txt", 10),
+    ("archive/week_20251209_tasks.txt", -1), ("Arsiv/Week_2025_tasks.pdf", -1),
+    ("Hafta-11.12/week tasks.txt", -1),
+    ("Week-12-09_tasks.txt", -1), ("archive/week_09-12-2025_tasks.pdf", -1),
+    ("Hafta-2/Week-10_tasks.txt", 10), ("Hafta-12/Week-2_tasks.txt", 12),
+])
+def test_week_number_yalniz_gercek_hafta_bicimi(yol, beklenen):
+    assert tools()._week_number(Path(yol)) == beklenen
+
+
+def test_find_task_files_subfolder_without_number_uses_mtime(tmp_path):
+    for name, t in (("eski", 1_000_000), ("yeni", 2_000_000)):
+        d = tmp_path / name
+        d.mkdir()
+        f = d / "week tasks.txt"
+        f.write_text("x")
+        os.utime(f, (t, t))
+    assert tools().find_task_files(tmp_path)[0].parent.name == "yeni"
+
+
+def test_find_task_files_root_and_subfolders_merged_by_week_number(tmp_path):
+    (tmp_path / "Week-2_tasks.txt").write_text("x")
+    d = tmp_path / "Hafta-10"
+    d.mkdir()
+    (d / "week tasks.txt").write_text("x")
+    got = tools().find_task_files(tmp_path)
+    assert got[0].parent.name == "Hafta-10"
+    assert len(got) == 2
+
+
+def test_find_task_files_root_unnumbered_and_subfolder_mtime(tmp_path):
+    r = tmp_path / "week tasks.txt"
+    r.write_text("x")
+    os.utime(r, (1_000_000, 1_000_000))
+    d = tmp_path / "yeni"
+    d.mkdir()
+    f = d / "week tasks.txt"
+    f.write_text("x")
+    os.utime(f, (2_000_000, 2_000_000))
+    assert tools().find_task_files(tmp_path) == [f, r]
+
+
+def test_find_task_files_does_not_go_deeper(tmp_path):
+    d = tmp_path / "Hafta-1" / "alt"
+    d.mkdir(parents=True)
+    (d / "week tasks.txt").write_text("x")
+    assert tools().find_task_files(tmp_path) == []
+
+
+def test_find_task_files_root_matches_sorted_by_week_number(tmp_path):
+    for name, t in (("Week-1_tasks.txt", 3_000_000), ("Week-10_tasks.txt", 1_000_000)):
+        f = tmp_path / name
+        f.write_text("x")
+        os.utime(f, (t, t))
+    assert tools().find_task_files(tmp_path)[0].name == "Week-10_tasks.txt"
+
+
+def test_find_task_files_root_without_number_uses_mtime(tmp_path):
+    for name, t in (("a_week_tasks.txt", 1_000_000), ("b_week_tasks.txt", 2_000_000)):
+        f = tmp_path / name
+        f.write_text("x")
+        os.utime(f, (t, t))
+    assert tools().find_task_files(tmp_path)[0].name == "b_week_tasks.txt"

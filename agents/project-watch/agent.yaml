@@ -2,7 +2,7 @@ role: Bütün repoları tarar; commit edilmemiş iş, açık PR ve "nerede kald�
 model: groq/qwen/qwen3.8-27b
 fallback:
   - gemini/gemini-flash-lite-latest
-  - ollama/qwen3:4b
+  - ollama/qwen3:4b-instruct
 tools: [git.status, gh.prs]
 needs_approval: []
 skills: [haftalik-rapor]

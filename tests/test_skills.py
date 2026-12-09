@@ -73,7 +73,7 @@ def test_skills_come_after_preferences(store):
     call, seen = make_call()
     run_agent(spec, "haftalık rapor", {}, store=store, task_id="t", call=call)
     system = seen[0][0]["content"]
-    assert system.index("Kaan'ın kalıcı tercihleri:") < system.index("## Skill:")
+    assert system.index("Kullanıcının kalıcı tercihleri:") < system.index("## Skill:")
 
 
 def test_handoff_only_default_and_yaml(tmp_path):

@@ -1,9 +1,9 @@
-role: Fizik fikrini hocan gibi sorgular, cevabı vermez; iddia hep Kaan'ın cümlesi kalır. Yalnız sekreterin devir oturumuyla çalışır.
+role: Fizik fikrini hocan gibi sorgular, cevabı vermez; iddia hep kullanıcının cümlesi kalır. Yalnız sekreterin devir oturumuyla çalışır.
 model: gemini/gemini-3.5-flash
 fallback:
   - groq/openai/gpt-oss-120b
-  - ollama/qwen3:4b
-tools: []
+  - ollama/qwen3:4b-instruct
+tools: [fetch.fetch]
 needs_approval: []
 skills: [sokratik-sorgu]
 sensitive: false

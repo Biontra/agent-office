@@ -88,14 +88,51 @@ async def _call(spec: ServerSpec, tool: str, args: dict) -> str:
     params = StdioServerParameters(
         command=spec.command[0], args=spec.command[1:], env=child_env, cwd=REPO_ROOT
     )
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            result = await session.call_tool(tool, args)
+    initialized = False
+    try:
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                initialized = True
+                result = await session.call_tool(tool, args)
+    except Exception as exc:  # ExceptionGroup included; cancellation (timeout) passes through untouched
+        if initialized:
+            raise _CrashedAfterInit(exc) from exc
+        raise
     text = "\n".join(c.text for c in result.content if isinstance(c, TextContent))
     if result.isError:
-        raise RuntimeError(text or "araç hata verdi")
+        raise _ToolError(text or "araç hata verdi")
     return text
+
+
+class _ToolError(RuntimeError):
+    """The server initialized and answered, reporting a tool error: its text is the real error, never "not installed"."""
+
+
+def _leaves(exc: BaseException):
+    if isinstance(exc, BaseExceptionGroup):
+        for sub in exc.exceptions:
+            yield from _leaves(sub)
+    else:
+        yield exc
+
+
+class _CrashedAfterInit(RuntimeError):
+    """The server started and answered initialize, then failed: a real error, never "not installed"."""
+
+    def __init__(self, exc: BaseException):
+        detail = "; ".join(f"{type(e).__name__}: {e}" for e in _leaves(exc))
+        super().__init__(f"sunucu çalışırken hata verdi ya da kapandı ({detail})")
+
+
+def _not_installed(exc: BaseException) -> bool:
+    """Command missing, or the server process died before it answered initialize (what an absent package
+    looks like). A failure after initialize is wrapped in _CrashedAfterInit and never lands here as missing."""
+    if isinstance(exc, (_CrashedAfterInit, _ToolError)):
+        return False
+    from anyio import ClosedResourceError, EndOfStream
+    return any(isinstance(e, (FileNotFoundError, ClosedResourceError, EndOfStream)) or "Connection closed" in str(e)
+               for e in _leaves(exc))
 
 
 def call_tool(
@@ -122,7 +159,9 @@ def call_tool(
     except BaseException as exc:  # includes ExceptionGroup from anyio task groups
         if isinstance(exc, (KeyboardInterrupt, SystemExit)):
             raise
-        if spec.install:  # external package: most likely not installed (we never download on our own)
+        if spec.install and _not_installed(exc):  # external package missing (we never download on our own)
             raise McpUnavailable(
-                server, f"kurulu değil ya da açılamadı; Kaan onaylarsa tek seferlik kur: {spec.install}") from exc
+                server, f"kurulu değil ya da açılamadı; kullanıcı onaylarsa tek seferlik kur: {spec.install}") from exc
+        if isinstance(exc, _CrashedAfterInit):
+            raise McpUnavailable(server, str(exc)) from exc
         raise McpUnavailable(server, f"{type(exc).__name__}: {exc}") from exc

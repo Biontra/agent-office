@@ -1,7 +1,7 @@
 # Gece turu raporu - 7 Ara 2026 (03:42 - sabah)
 
 ## Ne yapıldı, neden
-Panelde Kaan'ın gördüğü yanlış cevapların kök nedenleri tek tek düzeltildi. Her düzeltme: hata önce tekrarlandı, kırmızı test yazıldı, düzeltildi, tüm testler koşuldu, yazandan farklı bir ajan bağımsız kontrol etti, Gemini ikinci göz baktı, Beyin'e not düşüldü.
+Panelde kullanıcının gördüğü yanlış cevapların kök nedenleri tek tek düzeltildi. Her düzeltme: hata önce tekrarlandı, kırmızı test yazıldı, düzeltildi, tüm testler koşuldu, yazandan farklı bir ajan bağımsız kontrol etti, Gemini ikinci göz baktı, Beyin'e not düşüldü.
 
 Doğrulandı (bağımsız kontrolden geçti):
 - Binlik sayı okuma ("1.234.567" doğru okunuyor)
@@ -9,12 +9,12 @@ Doğrulandı (bağımsız kontrolden geçti):
 - Denetçi: kaynak listesi, kütüphaneci, sayı/tarih uydurma kontrolü (12 uydurmanın 12'si yakalandı)
 - Gizli talimat kontrolü: büyük harf, satır sonu, boşluk ve Unicode hileleri yakalanıyor
 
-Durduruldu (Opus kontrolünde 2 kez kaldı, Kaan'ın kararı gerekiyor):
+Durduruldu (Opus kontrolünde 2 kez kaldı, kullanıcının kararı gerekiyor):
 - Başlık/toplam/saat parçası
 - "Asistan," yankı bastırma parçası (3 tur)
 
 ## Birleştirme denetimi + tekrar eden ajan (r4)
-Durum: Yapıldı, doğrulanmadı (623 test geçti; Opus kontrolcü kaldı, son tur olduğu için duruldu, karar Kaan'da).
+Durum: Yapıldı, doğrulanmadı (623 test geçti; Opus kontrolcü kaldı, son tur olduğu için duruldu, karar kullanıcıda).
 - Model "birleştiremedim" yazsa da birleşik cevap denetleniyor; yalnız kodun kendi NoModelAvailable bayrağı atlatır.
 - Aynı ajan iki kez çalışınca 1. adım uyarısı kaybolmuyor (inbox#1 / inbox#2 adları).
 Kalan açıklar:
@@ -27,7 +27,7 @@ Kalan açıklar:
 r4 bölümündeki üç kalan açık (ad çakışması, 2. adımın modele gitmemesi, a + a/b yanlış etiket) kapandı.
 - Aynı ajan iki kez çalışınca kalite denetçisi modeline yalnız ilk adımın çıktısı gidiyordu. Artık her adım kendi etiketiyle gidiyor (agent:a#1, agent:a#2); tek çalışan ajan agent:inbox olarak kalıyor.
 - Etiket kuralı tek yerde: office/config.py step_labels. Çalıştırıcı, sekreter ve kalite denetçisi aynı fonksiyonu kullanıyor.
-- Ajan adı kuralı: yalnız küçük harf, rakam, - ve _ (ilk karakter harf ya da rakam). Kurala uymayan klasör ya da name: yüklenirken açık hatayla reddediliyor. Plan kurala uymayan ad getirirse o adım çalışmıyor, Kaan'a "geçersiz ajan adı: ..." yazıyor. "@ad" temizlenmiyor.
+- Ajan adı kuralı: yalnız küçük harf, rakam, - ve _ (ilk karakter harf ya da rakam). Kurala uymayan klasör ya da name: yüklenirken açık hatayla reddediliyor. Plan kurala uymayan ad getirirse o adım çalışmıyor, kullanıcıya "geçersiz ajan adı: ..." yazıyor. "@ad" temizlenmiyor.
 - Böylece "#n" eki ve "/" ayıracı gerçek bir ajan adıyla çakışamaz. Mevcut 12 ajan klasörü kurala uyuyor.
 - Testler: tests/test_r5_names_and_gate_view.py (23 test).
 
@@ -35,7 +35,7 @@ r4 bölümündeki üç kalan açık (ad çakışması, 2. adımın modele gitmem
 Testler: 579 geçti. Hiçbir şey commit edilmedi (gece kuralı). Değişiklikler ağaçta duruyor.
 Not (7 Ara gündüz): bu değişiklikler sonradan commit edildi (7978cfb, 2f365ac, 7bcc311); çalışma ağacı temiz.
 
-## Kaan'ın kararını bekleyenler
+## Kullanıcının kararını bekleyenler
 1. Yankı bastırma: bastırmayı bırakıp uyarıyı "alıntı olabilir" etiketiyle göstermek (öneri) mi, yoksa 4. tur mu?
 2. Başlık/toplam/saat: parçayı küçük parçalara bölüp yapısal düzeltme (öneri) mi, şimdilik bırakmak mı?
 3. models.py hata kaydı: güvenli alan listesi (öneri) mi, yasak liste turu mu?
@@ -53,7 +53,7 @@ Not (7 Ara gündüz): bu değişiklikler sonradan commit edildi (7978cfb, 2f365a
 
 ## Nasıl çalıştık
 Lider kod yazmadı; işi ajanlara verdi. Yazan ile kontrol eden hep farklı ajan. Kural: "bitti" demek için bağımsız kontrolcü çalıştırıp geçirmeli. Durum sözcükleri: Doğrulandı / Yapıldı-doğrulanmadı / Kaldı.
-Aileler: Yazan: Sonnet (r1-r2), Opus (r3-r4) · Kontrol: Opus şüpheci · İkinci göz: Gemini 4 Hydrogen (Medium) şüpheci · Uzman: Mythos (Kaan ayrı sohbette) · r3-r4'te yazan ve kontrol aynı aile, çeşitlilik Gemini'den. Haiku notları yazdı; Codex limitte olduğu için kullanılamadı.
+Aileler: Yazan: Sonnet (r1-r2), Opus (r3-r4) · Kontrol: Opus şüpheci · İkinci göz: Gemini 4 Hydrogen (Medium) şüpheci · Uzman: Mythos (kullanıcı ayrı sohbette) · r3-r4'te yazan ve kontrol aynı aile, çeşitlilik Gemini'den. Haiku notları yazdı; Codex limitte olduğu için kullanılamadı.
 
 ## r6-r9
 Ayrıntı commit mesajında (git log'da tur adıyla işaretli bir kayıt bulunamadı).

@@ -6,7 +6,7 @@ import pytest
 
 from office.calendar_ics import Event, add_event, calendar_path, free_slots, read_events
 
-EXAMPLE = Path("examples/calendar/kaan.ics")
+EXAMPLE = Path("examples/calendar/ornek.ics")
 
 
 def test_recurring_lecture_expands():
@@ -53,7 +53,7 @@ def test_add_event_rejects_reversed_times(tmp_path):
 
 def test_calendar_path_copies_example_once(tmp_path):
     (tmp_path / "examples/calendar").mkdir(parents=True)
-    ex = tmp_path / "examples/calendar/kaan.ics"
+    ex = tmp_path / "examples/calendar/ornek.ics"
     shutil.copy(EXAMPLE, ex)
     before = ex.read_bytes()
     p = calendar_path(tmp_path, env={})

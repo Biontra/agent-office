@@ -2,7 +2,7 @@
 
 **What it does:** Finds the newest weekly task sheet (`*Week*Tasks*.pdf|txt`), extracts the task list and deadlines, counts the commit rule (min 6 commits, 3 different days, no commits between 00:00 and 05:59) and says what is left before the deadline.
 
-**Model:** `gemini/gemini-flash-lite-latest` (fallback `groq/openai/gpt-oss-120b` → `ollama/qwen3:4b`). Why: long document reading at a free tier. Dates and commit counts are computed in code, so the model cannot invent them.
+**Model:** `gemini/gemini-flash-lite-latest` (fallback `groq/openai/gpt-oss-120b` → `ollama/qwen3:4b-instruct`). Why: long document reading at a free tier. Dates and commit counts are computed in code, so the model cannot invent them.
 
 **Tools:** file system (pdf via `pypdf`, txt), `git log` for the commit rule.
 

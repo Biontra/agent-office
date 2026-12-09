@@ -1,8 +1,8 @@
 # Agent card: course-librarian (Ders kütüphanecisi)
 
-**What it does:** Answers questions from Kaan's course notes (`.pdf` and `.txt`) and cites every claim as `<file> s.<page>`. Code checks the citations after the model answers: a file/page that was not among the retrieved pages is added to the output errors as `kaynakta yok: s.<n>`.
+**What it does:** Answers questions from the user's course notes (`.pdf` and `.txt`) and cites every claim as `<file> s.<page>`. Code checks the citations after the model answers: a file/page that was not among the retrieved pages is added to the output errors as `kaynakta yok: s.<n>`.
 
-**Model:** `cohere/command-r-08-2024` (fallback `gemini/gemini-flash-lite-latest` -> `ollama/qwen3:4b`). Why: grounded answers with citations from supplied passages. The model name is unverified offline and must be confirmed from the setup trial list.
+**Model:** `cohere/command-r-08-2024` (fallback `gemini/gemini-flash-lite-latest` -> `ollama/qwen3:4b-instruct`). Why: grounded answers with citations from supplied passages. The model name is unverified offline and must be confirmed from the setup trial list.
 
 **Search (decision, spec section 11):** first version is SQLite FTS5 keyword search (`unicode61 remove_diacritics 2`, prefix match, bm25 ranking), not embeddings: nothing is downloaded, data never leaves the machine, tests are deterministic. Embeddings are added only if the Plan 3 measurement turns out poor.
 

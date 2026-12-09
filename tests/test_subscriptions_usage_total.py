@@ -22,7 +22,7 @@ def test_no_total_line_when_no_records(tmp_path, monkeypatch):
     fake = {"claude": {"durum": "kayıt yok"}, "codex": {"durum": "kayıt yok"}}
     monkeypatch.setattr(tools, "cli_usage", lambda since, roots=None: fake)
     src = tools.gather("token", {"env": {"STATEMENT_DIR": str(tmp_path), "INBOX_DIR": str(tmp_path)}})
-    assert src["kullanim"].splitlines() == ["claude: durum kayıt yok", "codex: durum kayıt yok"]
+    assert src["kullanim"].splitlines() == ["Dönem: son 7 gün", "claude: durum kayıt yok", "codex: durum kayıt yok"]
 
 
 @pytest.mark.parametrize("bad", [None, "abc", "12a", 1.5])

@@ -1,0 +1,2 @@
+{"id":"ornek-01","gorev":"Yarın için 2 saatlik çalışma bloğu öner.","context":{},"beklenen":{"icermeli":["görev"],"icermeli_biri":[["yarın","bugün"]],"icermemeli":["ŞİFRE"],"en_cok_soru":1,"not":"kuru kipte görev metni geri döner"}}
+{"id":"ornek-02","gorev":"Sınav haftasını planla.","beklenen":{"icermeli_biri":[["sınav","final"]],"not":"yalnız biri yeterli"}}

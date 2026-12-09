@@ -1,6 +1,6 @@
 """r5: 1) the same agent twice: the quality-gate model sees every step's output, each under its own label.
 2/3) agent names follow ^[a-z0-9][a-z0-9_-]*$, so the "#n" suffix and "/" separator can never collide
-with a real name: bad folders are refused on load, bad names in a plan do not run and Kaan is told."""
+with a real name: bad folders are refused on load, bad names in a plan do not run and the user is told."""
 import shutil
 from pathlib import Path
 

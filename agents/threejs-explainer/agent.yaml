@@ -1,8 +1,8 @@
-role: Bir konuyu (ör. ders notundan) dikey 1080x1920 Three.js açıklama sahnesine çevirir. Sahne kodu denetlenir ve outbox/scenes altına tek dosyalık HTML olarak yazılır; kayıt düğmesini Kaan basar.
+role: Bir konuyu (ör. ders notundan) dikey 1080x1920 Three.js açıklama sahnesine çevirir. Sahne kodu denetlenir ve outbox/scenes altına tek dosyalık HTML olarak yazılır; kayıt düğmesini kullanıcı basar.
 model: openrouter/nvidia/nemotron-3.5-lightning:free
 fallback:
   - gemini/gemini-flash-lite-latest
-  - ollama/qwen3:4b
+  - ollama/qwen3:4b-instruct
 tools: []
 needs_approval: []
 skills: []

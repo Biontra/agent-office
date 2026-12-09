@@ -2,8 +2,8 @@ role: Ders kaydının yerel Whisper dökümünü okur, ders koduna bağlar ve k�
 model: cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast
 fallback:
   - gemini/gemini-flash-lite-latest
-  - ollama/qwen3:4b
-tools: [filesystem.list_directory]
+  - ollama/qwen3:4b-instruct
+tools: []
 needs_approval: []
 skills: []
 sensitive: false

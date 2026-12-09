@@ -2,9 +2,9 @@
 
 **What it does:** Takes the newest lecture recording in `RECORDINGS_DIR` (or the file named in the task; `.m4a .mp3 .wav .aiff .mp4 .mov`), transcribes it locally with Whisper, links it to a course by the course code in the file name (`FENS-111` = `FENS111`, case-insensitive; codes come from `COURSES_FILE`, default `examples/courses.yaml`), and writes a summary note.
 
-**Model:** `cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast` (fallback `gemini/gemini-flash-lite-latest` -> `ollama/qwen3:4b`). Only the transcript text goes to the model; audio never leaves the machine.
+**Model:** `cloudflare/@cf/meta/llama-3.3-70b-instruct-fp8-fast` (fallback `gemini/gemini-flash-lite-latest` -> `ollama/qwen3:4b-instruct`). Only the transcript text goes to the model; audio never leaves the machine.
 
-**Tools:** `filesystem.list_directory` (read-only listing of the recordings folder) and local Whisper. No network tool.
+**Tools:** none (`tools: []` in `agent.yaml`); the agent lists the recordings folder with its own code and uses local Whisper. No network tool.
 
 **Permissions:** `needs_approval: []`. The only write is the summary note under `memory/notes/`, which is local and reversible; the agent never sends, deletes or changes the calendar.
 

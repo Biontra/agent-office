@@ -78,9 +78,20 @@ def _get(obj, key):
     return getattr(obj, key, None)
 
 
-def _parse(resp) -> tuple[str, int, int]:
+THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.S | re.I)
+# The name in the config is the name called and recorded. qwen3:4b is the thinking-only build
+# (think=false leaks its reasoning); configs name the instruct build `qwen3:4b-instruct` explicitly.
+
+
+def _is_qwen3(model: str) -> bool:
+    return is_local(model) and model.split("/", 1)[1].lower().startswith("qwen3:")
+
+
+def _parse(resp, model: str = "") -> tuple[str, int, int]:
     choice = _get(resp, "choices")[0]
     text = _get(_get(choice, "message"), "content") or ""
+    if _is_qwen3(model):  # only the local qwen3 family emits <think>; elsewhere the text is the answer
+        text = THINK_BLOCK.sub("", text).strip()
     usage = _get(resp, "usage") or {}
     return text, int(_get(usage, "prompt_tokens") or 0), int(_get(usage, "completion_tokens") or 0)
 
@@ -95,7 +106,10 @@ def _cost(resp) -> float:
 def _call_kwargs(model: str, env) -> dict:
     provider = provider_of(model)
     if provider == "ollama":
-        return {"api_base": env.get("OLLAMA_HOST", "http://localhost:11434")}
+        kw = {"api_base": env.get("OLLAMA_HOST", "http://localhost:11434")}
+        if _is_qwen3(model):
+            kw["think"] = False
+        return kw
     if provider == "cloudflare":
         return {"api_key": env.get("CLOUDFLARE_API_TOKEN"), "account_id": env.get("CLOUDFLARE_ACCOUNT_ID")}
     keys = PROVIDER_KEYS.get(provider)
@@ -196,7 +210,7 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
         try:
             with HEAVY_LOCK if is_local(model) else nullcontext():  # local model and Whisper never overlap
                 resp = call(model=model, messages=messages, timeout=CALL_TIMEOUT_S, **_call_kwargs(model, env))
-            text, tin, tout = _parse(resp)
+            text, tin, tout = _parse(resp, model)
         except Exception as exc:
             store.log_trace(task_id, agent, model, 0, 0, time.monotonic() - start, 0.0, "error")
             log.warning("model call failed: %s -> %s", model, _error_detail(exc))

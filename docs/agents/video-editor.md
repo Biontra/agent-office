@@ -2,7 +2,7 @@
 
 **What it does:** Finds silences and filler words in a video and prepares a cut list in code. Silences come from `ffmpeg silencedetect` (-35 dB, at least 0.8 s); filler words (`eee`, `ıı`, `şey`, `yani`, standing alone) come from the Whisper json transcript. `cut_list` merges both into the ranges to remove: sorted, 0.15 s inside each edge, none shorter than 0.3 s. The model only explains the list; it never produces or changes cut times.
 
-**Model:** `groq/openai/gpt-oss-20b` (fallback `gemini/gemini-flash-lite-latest`, `ollama/qwen3:4b`). Why: it only summarizes a code-computed list, so a fast free model is enough; the video itself never leaves the Mac.
+**Model:** `groq/openai/gpt-oss-20b` (fallback `gemini/gemini-flash-lite-latest`, `ollama/qwen3:4b-instruct`). Why: it only summarizes a code-computed list, so a fast free model is enough; the video itself never leaves the Mac.
 
 **Tools:** local `ffmpeg` (`FFMPEG_BIN`, default `ffmpeg`) and local Whisper through the `recording-notes` `transcribe` (same cache, `output_format="json"`, cache file `<sha1>.json`). Both run under `HEAVY_LOCK`, one at a time. Sources: `video`, `sure`, `kesimler_json`, `metin` (cut at 20000 characters).
 

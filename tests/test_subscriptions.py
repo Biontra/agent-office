@@ -18,7 +18,7 @@ def mod():
 def test_card_is_sensitive_local_only():
     spec = load_agents(ROOT / "agents")["subscriptions"]
     assert spec.sensitive and spec.model == "ollama/tutar-qwen-q4km"
-    assert spec.fallback == ["ollama/qwen3:4b"] and spec.triggers == ["cron: 0 9 * * *"]
+    assert spec.fallback == ["ollama/qwen3:4b-instruct"] and spec.triggers == ["cron: 0 9 * * *"]
     assert not hasattr(load_tools(spec), "actions")
 
 
@@ -79,7 +79,7 @@ def test_gather_sources(mod, tmp_path):
     ctx = {"env": {"STATEMENT_DIR": str(ROOT / "examples" / "statement"), "INBOX_DIR": str(ROOT / "examples" / "inbox")},
            "today": date(2027, 1, 3), "usage_roots": {"claude": tmp_path / "yok", "codex": tmp_path / "yok"}}
     out = mod.gather("abonelikler", ctx)
-    assert set(out) == {"abonelikler", "yaklasan", "bu_hafta", "aylik_toplam", "kullanim", "faturalar"}
+    assert set(out) == {"abonelikler", "yaklasan", "bu_hafta", "aylik_toplam", "kullanim", "faturalar", "kur"}
     assert "Claude" in out["abonelikler"] and "MIGROS" not in out["abonelikler"].upper()
     assert "Claude" in out["yaklasan"] and "Higgsfield" not in out["yaklasan"]
     assert "kayıt yok" in out["kullanim"] and "Higgsfield" in out["faturalar"]

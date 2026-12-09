@@ -10,7 +10,7 @@ from office.config import load_agents
 from office.mcp_client import McpUnavailable
 
 ROOT = Path(__file__).resolve().parent.parent
-EXAMPLE = ROOT / "examples" / "calendar" / "kaan.ics"
+EXAMPLE = ROOT / "examples" / "calendar" / "ornek.ics"
 NOW = datetime(2026, 12, 7, 8, 0)  # Monday
 
 

@@ -43,5 +43,5 @@ def test_gather_and_has_news(store, tmp_path):
 
 def test_agent_card_loads():
     spec = load_agents(REPO / "agents")["quota-watch"]
-    assert spec.model == "ollama/qwen3:4b" and spec.fallback == []
+    assert spec.model == "ollama/qwen3:4b-instruct" and spec.fallback == ["gemini/gemini-flash-lite-latest"]
     assert spec.triggers == ["event: threshold", "cron: 0 20 * * *"]

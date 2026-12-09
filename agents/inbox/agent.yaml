@@ -1,7 +1,7 @@
-role: Gelen kutusunu okur, mailleri kodla önceliklendirir ve Kaan'ın üslubuyla yanıt taslağı hazırlar. Mail göndermez; taslak yalnız onayla outbox'a düşer.
-model: ollama/llama3.2:3b
+role: Gelen kutusunu okur, mailleri kodla önceliklendirir ve kullanıcının üslubuyla yanıt taslağı hazırlar. Mail göndermez; taslak yalnız onayla outbox'a düşer.
+model: ollama/qwen3:8b
 fallback:
-  - ollama/qwen3:4b
+  - ollama/qwen3:4b-instruct
 tools: [mail.read]
 needs_approval: [send]
 skills: [mail-uslubu]

@@ -18,7 +18,7 @@ _STEMS = {
 }
 _NOT_RISKY = {"ödev", "ödül", "paylaş", "pays", "sendika", "taşıt", "kaldırım"}
 _NEGATED = re.compile(r"(m[ae]m[ıi]ş|m[ae]y[ae]n|m[ae]d[ıi]k|m[ae]z)\w*$")
-# Past tense, Kaan's own future ("ödeyeceğim") and passive participles report or ask about
+# Past tense, the user's own future ("ödeyeceğim") and passive participles report or ask about
 # an action; they do not ask the office to do it ("ne kadar ödedim", "gönderilecek mailler").
 _REPORTED = re.compile(
     r"^(y?d[ıi]\w*|y?[ae]c[ae]ğ(ım|im|ız|iz)\w*|[ıi]?n[ae]n\w*|[ıi]?nm[ıi]ş\w*|[ıi]?n[ae]c[ae]k\w*"
@@ -82,7 +82,7 @@ def wrap_untrusted(source: str, text: str) -> str:
     return f'<untrusted source="{safe_source}">\n{safe_text}\n</untrusted>'
 
 
-# Text Kaan pastes in quotes (a mail, a PDF line, a web snippet) is data, not his request.
+# Text the user pastes in quotes (a mail, a PDF line, a web snippet) is data, not his request.
 # A plain ' opens only when no letter is before it and closes only when no letter follows,
 # so Turkish suffix apostrophes (Remzi'ye, 14:00'te) are never taken as quotes.
 _QUOTED = re.compile(
@@ -92,7 +92,7 @@ _QUOTED = re.compile(
 
 
 def outside_quotes(text: str) -> str:
-    """Kaan's own words only: every quoted segment is removed."""
+    """The user's own words only: every quoted segment is removed."""
     return _QUOTED.sub(" ", text)
 
 

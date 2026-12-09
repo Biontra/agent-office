@@ -5,9 +5,11 @@ secretary:
   model: groq/openai/gpt-oss-120b
   fallback:
     - gemini/gemini-flash-lite-latest
-    - ollama/qwen3:4b
+    - ollama/qwen3:4b-instruct
   triggers:
     - "cron: 0 8 * * 1"  # Pazartesi CEO brifingi
+questions:
+  max: 3  # Kullanıcıya giden "Sorularım" listesinin tavanı (office/sorular.py)
 quota:  # değerler sağlayıcı sayfalarından doğrulanmadı (docs/agents/quota-watch.md)
   openrouter: {daily_requests: 50}
   groq: {daily_requests: 1000}

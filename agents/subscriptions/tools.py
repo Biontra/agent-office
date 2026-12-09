@@ -10,6 +10,7 @@ from email import message_from_bytes, policy
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
+from office.fx import to_try, usd_try
 from office.usage import cli_usage, grand_total_line, provider_calls_today
 
 REPO_ROOT = Path(__file__).resolve().parent.parent.parent
@@ -24,7 +25,7 @@ KNOWN_VENDORS = {
 STATEMENT_LINE = re.compile(r"^\s*(\d{2}\.\d{2}\.\d{4})\s+(.+?)\s+(-?\d{1,3}(?:\.\d{3})*,\d{2}|-?\d+,\d{2})\s*$")
 INVOICE_SUBJECT = re.compile(r"receipt|fatura|invoice", re.IGNORECASE)
 AMOUNT = re.compile(r"(?:amount|tutar)\s*:\s*([\d.,]+)\s*([A-Za-z]{3})?", re.IGNORECASE)
-USAGE_DAYS = 30
+USAGE_DAYS = 7
 
 
 @dataclass
@@ -61,20 +62,26 @@ def parse_lines(text: str, currency: str = "TRY") -> list[Txn]:
 
 
 def parse_statement(path: Path) -> list[Txn]:
+    return read_statement(path)[0]
+
+
+def read_statement(path: Path) -> tuple[list[Txn], int]:
+    """Transactions and the number of CSV rows that could not be read (they were silently dropped,
+    and an all-broken statement read as "abonelik yok")."""
     path = Path(path)
     if path.suffix.lower() == ".pdf":
         from pypdf import PdfReader
 
-        return parse_lines("\n".join(p.extract_text() or "" for p in PdfReader(str(path)).pages))
-    out = []
+        return parse_lines("\n".join(p.extract_text() or "" for p in PdfReader(str(path)).pages)), 0
+    out, bad = [], 0
     with path.open(newline="", encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
             try:
                 out.append(Txn(datetime.strptime(row["tarih"].strip(), "%d.%m.%Y").date(), row["aciklama"].strip(),
                                _amount(row["tutar"]), (row.get("para") or "TRY").strip() or "TRY"))
-            except (KeyError, ValueError, AttributeError):
-                continue
-    return out
+            except (KeyError, ValueError, AttributeError, TypeError):
+                bad += 1
+    return out, bad
 
 
 def _vendor(desc: str) -> str | None:
@@ -144,13 +151,17 @@ def postcheck(text: str, sources: dict) -> list[str]:
 def after_run(out, sources: dict, context: dict) -> None:
     """The week line comes from code, not the model: it skipped it once and the answer said "yok"."""
     week = str(sources.get("bu_hafta") or "").strip()
-    if not week:
-        return
-    text = out.text.replace("bu_hafta: " + week, week)
-    if week not in text:
-        text = f"{week}\n\n{text}"
-        out.errors[:] = [e for e in out.errors if not e.startswith("bu hafta yenileme var")]
-    out.text = text
+    if week:
+        text = out.text.replace("bu_hafta: " + week, week)
+        if week not in text:
+            text = f"{week}\n\n{text}"
+            out.errors[:] = [e for e in out.errors if not e.startswith("bu hafta yenileme var")]
+        out.text = text
+    # what could not be read must reach the user even when the model left it out
+    for key in ("okunamayan_satir", "faturalar"):
+        note = str(sources.get(key) or "").strip()
+        if note.startswith("okunamadı:") and note not in out.text:
+            out.text = f"{out.text}\n\n{note}"
 
 
 def has_news(sources: dict) -> bool:
@@ -192,19 +203,36 @@ def _totals(subs: list[Sub]) -> str:
     return ", ".join(f"{v:.2f} {k}" for k, v in sorted(sums.items()))
 
 
+def unreadable(reason: str) -> dict[str, str]:
+    """A missing statement folder is not "no subscriptions": the answer is this sentence, the model never runs."""
+    return {"_skip_model": "1", "_metin": f"okunamadı: {reason}"}
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
-    today = context.get("today") or date.today()
     folder = Path(env.get("STATEMENT_DIR") or REPO_ROOT / "examples" / "statement")
-    txns = []
-    for path in sorted(folder.glob("*")) if folder.is_dir() else []:
+    if not folder.is_dir():
+        return unreadable(f"ekstre klasörü yok ({folder}); abonelikler ve faturalar bilinmiyor")
+    try:
+        return _gather(context, env, folder)
+    except Exception as exc:
+        return unreadable(f"{type(exc).__name__}: {exc}")
+
+
+def _gather(context: dict, env, folder: Path) -> dict[str, str]:
+    today = context.get("today") or date.today()
+    txns, bad = [], 0
+    for path in sorted(folder.glob("*")):
         if path.suffix.lower() in (".csv", ".pdf"):
-            txns += parse_statement(path)
+            rows, n = read_statement(path)
+            txns += rows
+            bad += n
     # A row dated after today is not a charge yet (sample statements run ahead); counting it
     # pushed renewals a month too far ("Gemini 09.01" while it renews on 09.12).
     subs = find_subscriptions([t for t in txns if t.date <= today])
-    usage = cli_usage(date.fromordinal(today.toordinal() - USAGE_DAYS), context.get("usage_roots"))
-    usage_lines = [f"{name}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for name, vals in usage.items()]
+    usage = cli_usage(date.fromordinal(today.toordinal() - (USAGE_DAYS - 1)), context.get("usage_roots"))
+    usage_lines = [f"Dönem: son {USAGE_DAYS} gün"]
+    usage_lines += [f"{name}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for name, vals in usage.items()]
     total_line = grand_total_line(usage)
     if total_line:
         usage_lines.append(total_line)
@@ -213,12 +241,21 @@ def gather(task: str, context: dict) -> dict[str, str]:
         calls = provider_calls_today(store, today)
         usage_lines.append("bugünkü çağrılar: " + (", ".join(f"{k} {v}" for k, v in sorted(calls.items())) or "yok"))
     inbox = Path(env.get("INBOX_DIR") or REPO_ROOT / "examples" / "inbox")
-    invoices = invoice_lines(inbox) if inbox.is_dir() else []
-    return {
+    invoices = invoice_lines(inbox) if inbox.is_dir() else None
+    rate = usd_try(context.get("fx_fetch"), today)
+    kur = "\n".join(to_try(s.amount, rate) for s in subs if s.currency == "USD") if rate["ok"] else rate["text"]
+    out = {
+        "kur": kur or "USD abonelik yok",
         "abonelikler": _table(subs) or "abonelik bulunamadı",
         "yaklasan": _table(due_soon(subs, today)),
         "bu_hafta": this_week(subs, today),
         "aylik_toplam": _totals(subs) or "abonelik yok",
         "kullanim": "\n".join(usage_lines),
-        "faturalar": "\n".join(invoices) or "fatura yok",
+        "faturalar": f"okunamadı: fatura klasörü yok ({inbox})" if invoices is None
+        else "\n".join(invoices) or "fatura yok",
     }
+    if bad:
+        out["okunamayan_satir"] = f"okunamadı: {bad} satır (ekstrede); bu satırlardaki abonelikler bilinmiyor"
+        if not subs:
+            out["abonelikler"] = out["aylik_toplam"] = f"bilinmiyor; okunamadı: {bad} satır"
+    return out
