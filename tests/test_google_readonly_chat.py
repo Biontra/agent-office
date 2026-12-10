@@ -80,6 +80,9 @@ def test_agenda_intent_tolerates_typing_errors_but_not_unrelated_requests(monkey
     monkeypatch.setattr(reader, "_json", fetch)
     for sentence, expected in {
         "bu hafta takvimde ne va?": "2026-12-07",
+        "bu hafta takvmde ne va?": "2026-12-07",
+        "yarın takvmd e ne var": None,
+        "bu hfta ne va?": None,
         "bu hfta takvimde neler var": "2026-12-07",
         "yarın takvimim nasl?": "2026-12-11",
         "bugn programım ne": "2026-12-10",

@@ -52,8 +52,6 @@ def _agenda_period(query):
     if period := exact(query):
         return period
     # Only recover unambiguous close spellings within the read-only agenda vocabulary.
-    if not any(word.startswith(("takvim", "program")) for word in words):
-        return None
     fixed = []
     for word in words:
         if word in _AGENDA_WORDS:
@@ -63,6 +61,8 @@ def _agenda_period(query):
         if len(candidates) != 1:
             return None
         fixed.append(candidates[0])
+    if not any(word.startswith(("takvim", "program")) for word in fixed):
+        return None
     return exact(" ".join(fixed))
 
 
