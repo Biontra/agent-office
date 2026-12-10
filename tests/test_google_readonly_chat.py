@@ -335,3 +335,91 @@ def test_course_page_lookup_separates_topic_from_output_format(tmp_path, monkeyp
         assert response and "Hafta.txt, s. 2" in response, q
     assert reader.respond("sayfa notları hakkında çalışma planı hazırla") is None
     assert reader.respond("zincir kuralını anlat ve örnek çöz") is None
+
+
+def test_compound_class_and_mail_reads_both_without_guessing(monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 10))
+    reader = GoogleReadOnly("owner@example.invalid")
+    calls = []
+    subject = ["Due on Sunday, 13 December 2026, 12:00 AM: QUIZ 8"]
+
+    def fetch(*args):
+        calls.append(args)
+        if args[0] == "calendar":
+            def evt(title, stamp, **extra):
+                return {"summary": title, "start": {"dateTime": stamp}, **extra}
+            return {"items": [
+                evt("Fizik I (FENS111)", "2026-12-11T14:00:00+03:00"),
+                evt("İPTAL · Tarih (KHAS103)", "2026-12-11T08:00:00+03:00"),
+                evt("Hazırlık hatırlatması", "2026-12-11T08:30:00+03:00"),
+                evt("Lineer Cebir (FENS105)", "2026-12-11T09:00:00+03:00"),
+            ]}
+        assert args == ("gmail", "messages", "search", "in:inbox", "--max", "1")
+        return {"messages": [{"subject": subject[0], "date": "2026-12-10"}]}
+
+    monkeypatch.setattr(reader, "_json", fetch)
+    for q in (
+        "yrn ilk dersimi bul sonra son mailden bi teslim varsa tarihle karsilastr",
+        "en yeni epostadaki son teslim tarihi bugünkü ilk dersimden önce mi sonra mı",
+    ):
+        if q.startswith("en yeni"):
+            monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+        reply = reader.respond(q)
+        assert "09:00" in reply and "Lineer Cebir" in reply
+        assert "13.12.2026" in reply and "2 gün sonra" in reply
+        assert "Hatırlatma" not in reply and "Fizik" not in reply
+    subject[0] = "Kulüp toplantısı 13 Aralık 2026"
+    reply = reader.respond("bugun ilk dersimle son maildeki teslim tarihini kiyasla")
+    assert "Lineer Cebir" in reply and "doğrulanabilir" in reply and "13.12" not in reply
+    assert [c[0] for c in calls] == ["calendar", "gmail"] * 3
+    assert reader.respond("yarın ilk dersimi bul son maili de sil") is None
+
+
+def test_deadlines_are_explicit_and_must_not_conflict():
+    from datetime import date
+    from office.class_mail_compare import deadline_days
+
+    assert deadline_days("Teslim tarihi: 12 Aralık 2026") == {date(2026, 12, 12)}
+    assert deadline_days("Son teslim 2026-12-14") == {date(2026, 12, 14)}
+    assert deadline_days("Toplantı 12.12.2026") == set()
+    assert deadline_days("Teslim tarihi: 13 Aralık") == set()
+    assert deadline_days("Teslim tarihi: 31.02.2026") == set()
+    assert deadline_days("Teslim 13.12.2026\nTeslim 14.12.2026") == {date(2026, 12, 13), date(2026, 12, 14)}
+
+
+def test_class_compare_only_reads_latest_body_and_keeps_result_private(tmp_path, monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+    (tmp_path / "office.yaml").write_text("{}")
+    (tmp_path / "agents").mkdir()
+    reader = GoogleReadOnly("owner@example.invalid")
+    calls = []
+
+    def fetch(*args):
+        calls.append(args)
+        if args[0] == "calendar":
+            return {"items": [{"summary": "Ders: Matematik", "start": {"dateTime": "2026-12-11T09:00:00+03:00"}}]}
+        if args[1] == "messages":
+            return {"messages": [{"id": "eabc12345", "subject": "Ders duyurusu"}]}
+        assert args == ("gmail", "get", "eabc12345", "--format", "full")
+        return {"body": "Özel metin dışarı çıkmaz.\nSon teslim: 11.12.2026\n> Teslim: 01.01.2027"}
+
+    def no_model(*args, **kwargs):
+        raise AssertionError("the compare must not call a model")
+
+    monkeypatch.setattr(reader, "_json", fetch)
+    app = create_app(tmp_path, handler=no_model, load_env=False, google_read=reader.respond)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        result = client.post("/task", json={"sentence": "ilk dersimle en son maildeki teslim aynı gün mü bugun"})
+        assert result.headers["Cache-Control"] == "no-store"
+    answer = result.json()["text"]
+    assert "aynı gün" in answer and "metninde" in answer
+    assert "Özel metin" not in answer and "01.01" not in answer
+    assert len(calls) == 3 and calls[1][-2:] == ("--max", "1")
+    assert b"Ders: Matematik" not in (tmp_path / "memory/office.db").read_bytes()

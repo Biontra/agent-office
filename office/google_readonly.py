@@ -11,6 +11,7 @@ import shutil
 import subprocess
 
 from .calendar_ics import TZ
+from .class_mail_compare import compare_day, deadline_days, is_class
 
 _MAIL = re.compile(r"\b(?:(?:en yeni|son|en son) e[- ]?posta\w*|gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*|e[- ]?postalarim\w*)\b")
 _READ = re.compile(r"\b(?:kimden|kim gonderdi|gonderen\w*|ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
@@ -219,12 +220,80 @@ class GoogleReadOnly:
             raise ValueError("unexpected Google response")
         return payload
 
+    def _class_and_deadline(self, day):
+        start = datetime.combine(day, time.min, TZ)
+        first = None
+        try:
+            data = self._json("calendar", "events", "primary", "--from", start.isoformat(),
+                              "--to", (start + timedelta(days=1)).isoformat(), "--max", "100",
+                              "--fields", "items(summary,start,status),nextPageToken")
+            items = data.get("events", data.get("items"))
+            if not isinstance(items, list):
+                raise ValueError("event list missing")
+            matches = []
+            for row in items:
+                stamp = row.get("start", {})
+                title = _text(row.get("summary"), 140)
+                if row.get("status") == "cancelled" or not stamp.get("dateTime") or not is_class(title):
+                    continue
+                when = _stamp(stamp)
+                if when and when.date() == day:
+                    matches.append((when, title))
+            if data.get("nextPageToken"):
+                agenda = "Takvim sonuçları eksik geldi; ilk dersi doğrulayamadım."
+            elif matches:
+                first, title = min(matches)
+                agenda = f"Google Takvim · İlk ders: {title}, {first:%d.%m.%Y %H:%M}."
+            else:
+                agenda = f"Google Takvim · {day:%d.%m.%Y} için ders olarak tanıyabildiğim bir etkinlik yok."
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            agenda = "Google Takvim’e ulaşamadım; ilk dersi doğrulayamadım."
+
+        due = None
+        try:
+            data = self._json("gmail", "messages", "search", "in:inbox", "--max", "1")
+            rows = data.get("messages")
+            if not isinstance(rows, list):
+                raise ValueError("message list missing")
+            if not rows:
+                mail = "Gmail · Gelen kutusunda e-posta yok."
+            else:
+                dates = deadline_days(rows[0].get("subject"))
+                label = "konusunda"
+                message_id = rows[0].get("id")
+                if not dates and isinstance(message_id, str) and re.fullmatch(r"[a-zA-Z0-9]{5,80}", message_id):
+                    message = self._json("gmail", "get", message_id, "--format", "full")
+                    body = message.get("body")
+                    if isinstance(body, str):
+                        dates = deadline_days(body)
+                        label = "metninde"
+                if len(dates) == 1:
+                    due = dates.pop()
+                    mail = f"Gmail · Son e-postanın {label} yazan teslim tarihi: {due:%d.%m.%Y}."
+                elif dates:
+                    mail = f"Gmail · Son e-postanın {label} birden fazla teslim tarihi var; birini seçmedim."
+                else:
+                    mail = f"Gmail · Son e-postanın {label} doğrulanabilir bir teslim tarihi bulamadım."
+        except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+            mail = "Gmail’den son e-postanın teslim bilgisini okuyamadım."
+        if first is None or due is None:
+            return f"{agenda}\n{mail}\nTarihleri karşılaştıramadım."
+        delta = (due - first.date()).days
+        difference = (f"Teslim tarihi dersten {abs(delta)} gün {'sonra' if delta > 0 else 'önce'}."
+                      if delta else "Ders ve teslim aynı gün; saat sırasını doğrulamadım.")
+        return f"{agenda}\n{mail}\n{difference}"
+
     def respond(self, sentence, *, calendar_day=None, day_part=None):
         from .daily_chat import _fold, istanbul_today
 
         query = _read_spelling(_fold(sentence))
         if _WRITE.search(re.sub(r"\b(?:kim gonderdi|gonderen\w*)\b", "", query)):
             return None
+        compound = compare_day(query)
+        if compound == "ask":
+            return "İlk ders için hangi güne bakayım?"
+        if compound:
+            return self._class_and_deadline(istanbul_today() + timedelta(days=int(compound == "tomorrow")))
         period, explicit_part = _agenda_selection(query)
         if period or calendar_day is not None:
             day_part = day_part or explicit_part
