@@ -34,7 +34,13 @@ _DAY_PART = re.compile(
 _WEEK_SOURCE = re.compile(r"\b(?:nexa|fellowship|hafta\s+\d{1,2})\b")
 _WEEK_INFO = re.compile(r"\b(?:teslim\w*|sunum\w*|sahne\w*)\b")
 _WEEK_QUESTION = re.compile(r"\b(?:ne zaman|hangi\s+(?:tarih\w*|gun\w*)|saat\w*|ayni gun|kac gun|ne)\b")
-_PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul|sayfa (?:nosu|numarasi))")
+_PAGE_ID = r"sayfa (?:no(?:su|sunu)?|numara(?:si|sini)?)"
+_PAGE = re.compile(r"\b(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul|" + _PAGE_ID + r")\b")
+_PAGE_FORMAT = re.compile(
+    r"(?:[ ,]+(?:nerede|nerde|geciyor|geciyo|gecer)(?: mu)?)?\s*"
+    r"(?:[, ]+(?:sadece|yalnizca))?\s+"
+    r"(?:" + _PAGE_ID + r")(?: ve dosya adi)?(?: yeter| yaz| soyle| goster| kac)?$"
+)
 _TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana mat matematik matematikte fizik fizikte notlarda notlarimda notlarmda notumda notta ders dersin konu konusu geciyor var bir bu".split())
 _TOMORROW = re.compile(r"yarin (?:ne var|takvimde ne var|programim ne|ne isim var)")
 
@@ -45,9 +51,15 @@ _READ_SPELLINGS = {
     "kaytli": "kayitli", "pcde": "bilgisayarda",
 }
 _DAY_CLAUSE = re.compile(
-    r"[,;.!? ]+(?:sadece |yalnizca )?(ogleden sonra|sabah|aksam)(?:yi|yu|i|u)?"
+    r"[,;.!? ]+(?:sadece |yalnizca )?(ogleden sonra|sabah|aksam)(?:si|sini|yi|yu|i|u)?"
     r"(?: (?:yaz|say|soyle|goster|ne var))?$"
 )
+_DAY_WINDOW = r"ogleden sonra(?:si|yi|sini)?|sabah(?:i)?|aksam(?:i)?"
+_IGNORED_DAY_WINDOW = re.compile(r"[ ,;]+(" + _DAY_WINDOW + r") (?:bosver|bos ver|sayma|yazma|gosterme)$")
+_DAY_WINDOW_CLAUSE = re.compile(
+    r"\b(?:(?:sadece|yalnizca) )?(" + _DAY_WINDOW + r")\b"
+)
+_CAL_READ_COLLOQUIAL = {"yarna": "yarin", "yrn": "yarin", "takvmde": "takvimde"}
 _REPO_LIST = re.compile(
     r"(?:(?:bu |su )?(?:bilgisayarda|mac'te) )?(?:kayitli |bagli )?(?:yerel )?git "
     r"(?:depolari(?:ni)?|repolari(?:ni)?) (?:say|listele)(?:[, ]+(?:klasor |dosya )?"
@@ -64,7 +76,32 @@ def _agenda_selection(query):
     part = _DAY_CLAUSE.search(query)
     if part and (period := _agenda_period(query[:part.start()].strip(" ,;.!?"))):
         return period, part[1]
-    return _agenda_period(query), None
+    period = _agenda_period(query)
+    if period:
+        return period, None
+
+    # Parse time-of-day independently from the question so the window can move
+    # around. Require the remainder to be an agenda question, not another task.
+    q = " ".join(_CAL_READ_COLLOQUIAL.get(w, w) for w in query.split())
+    q = re.sub(r"\bogleden sora\b", "ogleden sonra", q)
+    ignored = _IGNORED_DAY_WINDOW.search(q)
+    if ignored:
+        q = q[:ignored.start()]
+    parts = list(_DAY_WINDOW_CLAUSE.finditer(q))
+    if len(parts) != 1:
+        return None, None
+    window = parts[0]
+    def canonical(part):
+        return next((w for w in ("ogleden sonra", "sabah", "aksam") if part.startswith(w)), None)
+    day_part = canonical(window[1])
+    if ignored and canonical(ignored[1]) == day_part:
+        return None, None
+    stem = (q[:window.start()] + q[window.end():]).strip(" ,;.!?")
+    stem = " ".join(stem.split())
+    stem = re.sub(r"\bne (?:cikiyo|cikiyor|gozukuyo|gorunuyor)$", "ne var", stem)
+    if period := _agenda_period(stem):
+        return period, day_part
+    return None, None
 
 
 def _one_edit(word, goal):
@@ -345,6 +382,7 @@ class GoogleReadOnly:
             return "Gerçek ders notu klasörü bağlı değil; sayfayı doğrulayamıyorum."
         # A source check plus an output-format clause should search the topic, not the output instructions.
         query = re.split(r"\b(?:geciyor|geciyo|var) mu\b", query, maxsplit=1)[0]
+        query = _PAGE_FORMAT.sub("", query).strip()
         words = [w for w in re.findall(r"[a-z0-9]+", query) if len(w) >= 2 and w not in _TOPIC_WORDS]
         if not words:
             return "Hangi konuyu ders notlarında arayayım?"

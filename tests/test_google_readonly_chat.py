@@ -291,3 +291,47 @@ def test_plain_typos_route_with_equivalent_calendar_words_and_honor_time_bounds(
     assert "Öğleden sonraki iş" in afternoon and "Akşamki iş" not in afternoon
     assert (g.respond("en yeni epostanin gonderenini yaz icerigi acma") or "").startswith("Gmail · son e-posta")
     assert g.respond("hangi git repolari bagli alakasiz klasorleri sayma")=="Yerel repo listesi"
+
+
+def test_calendar_filter_can_come_before_question_without_punctuation(monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+    reader = GoogleReadOnly("owner@example.invalid")
+    days = []
+
+    def fake(*args):
+        days.append(args[args.index("--from") + 1][:10])
+        return {"items": [
+            {"summary": "Sabah dersi", "start": {"dateTime": "2026-12-12T09:00:00+03:00"}},
+            {"summary": "Öğleden sonra dersi", "start": {"dateTime": "2026-12-12T14:00:00+03:00"}},
+        ]}
+
+    monkeypatch.setattr(reader, "_json", fake)
+    for q in ("yarna ogleden sora takvmde ne cikiyo sabahi bosver",
+              "yarın sadece öğleden sonra programım nasıl",
+              "yarin takvmde ne var sadece ogleden sonrasi"):
+        response = reader.respond(q)
+        assert response and "Öğleden sonra dersi" in response and "Sabah dersi" not in response, q
+
+    assert reader.respond("yarın sabah takvimde ne var öğleden sonrayı da yaz") is None
+    from office.google_readonly import _agenda_selection
+    assert _agenda_selection("yarin ogleden sonra takvimde ne var sonra son maili ozetle") == (None, None)
+    assert reader.respond("yarın öğleden sonra takvimde ne var toplantıyı sil") is None
+    assert days == ["2026-12-12"] * 3
+
+
+def test_course_page_lookup_separates_topic_from_output_format(tmp_path, monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setenv("OFFICE_LOCAL_READ_COURSE_DIR", str(tmp_path))
+    (tmp_path / "Hafta.txt").write_text("Giriş\fZincir kuralı bileşke fonksiyonda kullanılır.\fİntegral")
+    reader = GoogleReadOnly("owner@example.invalid")
+    for q in ("mat notlarmda zincir kurali nerde sayfa no yeter",
+              "ders notlarımda zincir kuralı nerede sadece sayfa numarasını yaz",
+              "zincir kuralı sayfa numarası kaç"):
+        response = reader.respond(q)
+        assert response and "Hafta.txt, s. 2" in response, q
+    assert reader.respond("sayfa notları hakkında çalışma planı hazırla") is None
+    assert reader.respond("zincir kuralını anlat ve örnek çöz") is None
