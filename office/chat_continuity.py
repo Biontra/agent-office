@@ -1,11 +1,34 @@
 """Short-lived per-tab context. Never record hidden replies; one tab's context never reaches another tab."""
 from collections import OrderedDict, deque
+import re
 from threading import Lock
 from time import monotonic
 
 MAX_TURNS = 3
 MAX_TABS = 128
 TTL = 30 * 60
+
+_TR = str.maketrans("çğıöşü", "cgiosu")
+_ADDRESS = r"(?:kral|kanka|knk|hocam|dostum|emekci)"
+_SMALL_TALK = re.compile(
+    rf"(?:{_ADDRESS} )?(?P<greeting>selam(?:lar)?|merhaba|hey|gunaydin|iyi (?:aksamlar|geceler)"
+    r"|nab(?:er|ersin)|nasilsin|ne haber|ne var ne yok|ne yapi(?:yor)?sun|nap(?:i?yo(?:r)?sun|tin))"
+    rf"(?: ya)?(?: {_ADDRESS})?(?: ya)?"
+)
+
+
+def small_talk_answer(sentence: str) -> str | None:
+    """Only standalone social turns. A status question about a named task is not small talk."""
+    words = " ".join(re.findall(r"[^\W_]+", sentence.casefold().replace("\u0307", "").translate(_TR)))
+    match = _SMALL_TALK.fullmatch(words)
+    if match is None:
+        return None
+    greeting = match["greeting"]
+    if greeting in {"selam", "selamlar", "merhaba", "hey"}:
+        return "Selam, buradayım."
+    if greeting in {"gunaydin", "iyi aksamlar", "iyi geceler"}:
+        return {"gunaydin": "Günaydın!", "iyi aksamlar": "İyi akşamlar!", "iyi geceler": "İyi geceler!"}[greeting]
+    return "Buradayım. Sende ne var ne yok?"
 
 
 class ChatContinuity:
@@ -26,7 +49,8 @@ class ChatContinuity:
             return tuple(previous[1])
 
     def add(self, key, sentence, reply, *, hidden=False):
-        if not key:
+        # A standalone greeting should neither re-open a prior task nor erase the referent of “peki onu…”.
+        if not key or small_talk_answer(sentence) is not None:
             return
         text = "[Hassas yanıt; sohbet bağlamına alınmadı.]" if hidden else reply.text[:430]
         with self._lock:

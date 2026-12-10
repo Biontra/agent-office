@@ -17,7 +17,7 @@ LOCAL = "http://127.0.0.1:8765"
 def setup(tmp_path, monkeypatch):
     office = make_office(tmp_path, agents=("inbox", "b"))
     store = Store(office / "memory" / "office.db")
-    aid = store.add_approval("t", "inbox", "delete", {}, "r", "user")
+    aid = store.add_approval("t", "inbox", "send", {"to": "test@example.test", "subject": "Test", "body": "Örnek"}, "r", "user")
     calls = {"task": [], "agent": []}
 
     def handler(sentence, **k):

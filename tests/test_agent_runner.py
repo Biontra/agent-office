@@ -30,18 +30,18 @@ def test_sources_wrapped_untrusted(store):
     assert out.text == "özet" and out.agent == "echo"
 
 
-def test_irreversible_action_queued(store):
+def test_incomplete_irreversible_action_blocked(store):
     call, _ = make_call("tamam\nACTION: send")
     out = run_agent(echo_spec(), "gönder", {}, store=store, task_id="t", call=call)
-    assert out.actions == [] and len(out.pending_approvals) == 1
-    row = store.approvals()[0]
-    assert row["action"] == "send" and row["agent"] == "echo"
+    assert out.actions == out.pending_approvals == store.approvals() == []
+    assert out.blocked_payloads[0]["line"] == "ACTION: send"
 
 
-def test_action_from_untrusted_sources_queued(store):
+def test_unsupported_action_from_untrusted_sources_never_queued(store):
     call, _ = make_call("ACTION: draft")
     out = run_agent(echo_spec(), "taslak", {"note": "mail"}, store=store, task_id="t", call=call)
-    assert out.actions == [] and store.approvals()[0]["source"] == "untrusted"
+    assert out.actions == out.pending_approvals == store.approvals() == []
+    assert out.blocked_payloads[0]["sources"] == {"note": "mail"}
 
 
 def test_gather_error_reported(store):
@@ -84,8 +84,8 @@ def test_gather_gets_preferences_context_unchanged(store, tmp_path):
 
 def test_runner_passes_sources_and_context_to_actions(store):
     call, _ = make_call("tamam\nACTION: send")
-    run_agent(echo_spec(), "gönder", {"note": "merhaba", "year": 2026}, store=store, task_id="t", call=call)
-    payload = store.approvals()[0]["payload"]
+    out = run_agent(echo_spec(), "gönder", {"note": "merhaba", "year": 2026}, store=store, task_id="t", call=call)
+    payload = out.blocked_payloads[0]
     assert payload["sources"] == {"note": "merhaba"}
     assert "year" in payload["context_keys"] and "note" in payload["context_keys"]
 

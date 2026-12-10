@@ -46,11 +46,11 @@ function fill(box,text){
  d.append(s,body);box.append(d);
  if(keep.length){const k=document.createElement('div');k.textContent=keep.join('\n\n');k.style.marginTop='8px';box.append(k);}
 }
-function response(text,sensitive){
+function response(text,sensitive,artifacts){
  const box=node('agent','');
- if(!sensitive){fill(box,text);return box;}
+ if(!sensitive){fill(box,text);showArtifacts(artifacts,box);return box;}
  const b=document.createElement('button');b.className='reveal';b.textContent='Hassas yanıtı göster';box.append(b);
- b.onclick=()=>{const t=document.createElement('span');b.replaceWith(t);fill(t,text);end();};return box;
+ b.onclick=()=>{const t=document.createElement('span');b.replaceWith(t);fill(t,text);showArtifacts(artifacts,box);end();};return box;
 }
 function showArtifacts(entries, box){
  for(const item of entries||[]){
@@ -85,12 +85,25 @@ function calendarCard(a){
  if(!s||!p.summary)return a.summary||'İşlem ayrıntısı yok.';
  return 'Takvime eklenecek: '+p.summary+' - '+s[3]+'.'+s[2]+'.'+s[1]+' '+s[4]+':'+s[5]+(e?'-'+e[4]+':'+e[5]:'');
 }
+function closeApproval(section,message){
+ section.replaceChildren();
+ node('pending',message,section);
+ delete section.dataset.approvalId;
+}
 async function showApprovals(ids, parent){
- if(!Array.isArray(ids)||!ids.length)return;
- const requested=new Set(ids.map(Number));
- for(const a of await api('/approvals')){
+ const openCards=[...log.querySelectorAll('[data-approval-id]')];
+ const requested=new Set(Array.isArray(ids)?ids.map(Number):[]);
+ if(!openCards.length&&!requested.size)return;
+ const pending=await api('/approvals');
+ const stillPending=new Set(pending.map(a=>Number(a.id)));
+ for(const card of openCards){
+  const id=Number(card.dataset.approvalId);
+  if(!stillPending.has(id))closeApproval(card,'Bu onay kartı artık geçerli değil.');
+  else if(requested.has(id))closeApproval(card,'Güncel onay kartı aşağıda.');
+ }
+ for(const a of pending){
   if(!requested.has(Number(a.id)))continue;
-  const section=node('approval','',parent);
+  const section=node('approval','',parent);section.dataset.approvalId=String(a.id);
   // Do not expose approval payload before explicit reveal.
   const summary=document.createElement('p');summary.hidden=true;
   const details=document.createElement('button');details.textContent='Onay isteğini incele';section.append(details,summary);
@@ -99,7 +112,7 @@ async function showApprovals(ids, parent){
    const b=document.createElement('button');b.textContent=label;b.hidden=true;section.append(b);buttons.push(b);
    b.onclick=async()=>{buttons.forEach(x=>x.disabled=true);try{
      const decision=await api('/approvals/'+encodeURIComponent(a.id),{approved:choice});
-     section.replaceChildren();
+     closeApproval(section,decision.status==='approved'?'Onay verildi.':'Reddedildi.');
      let t=decision.status==='approved'?'Onaylandı.':'Reddedildi.';
      if(decision.artifact){
       t='Düzenlenen video hazır. Orijinal değişmedi.';
@@ -109,10 +122,16 @@ async function showApprovals(ids, parent){
      const cal=calendarReceipt({...decision,payload:a.payload});if(cal)t=cal;
      const receipt=response(t,decision.sensitive&&!cal);if(decision.artifact)showArtifacts([decision.artifact],receipt);end();
    }catch(err){const cal=calendarReceipt({action:a.action,detail:err instanceof Error?err.message:'',payload:a.payload});
-     if(cal){section.replaceChildren();response(cal,false);end();return;}
+     const detail=err instanceof Error?err.message:'';
+     if(/zaten (superseded|unavailable|covered|cancelled)\s*$/.test(detail)){
+      closeApproval(section,'Bu onay kartı artık geçerli değil.');end();return;
+     }
+     if(cal){closeApproval(section,cal);end();return;}
      node('pending','Onay işlemi doğrulanmadı.',section);buttons.forEach(x=>x.disabled=false);}};
   }
-  details.onclick=()=>{summary.textContent=a.action==='calendar_write'?calendarCard(a):(a.summary||'İşlem ayrıntısı yok.');summary.hidden=false;buttons.forEach(x=>x.hidden=false);details.remove();end();};
+  details.onclick=()=>{summary.textContent=a.action==='calendar_write'?calendarCard(a):
+    (a.action==='send'?'E-posta gönderilmeyecek; yalnızca bir taslak dosyası kaydedilecek.\n':'')+
+    (a.summary||'İşlem ayrıntısı yok.');summary.hidden=false;buttons.forEach(x=>x.hidden=false);details.remove();end();};
   if(a.action==='calendar_write')details.onclick();  // takvim kartı: başlık, tarih ve saat hemen görünür
  }
 }
@@ -133,8 +152,7 @@ el('task').addEventListener('submit',async e=>{
    const r=await api('/task',{sentence,chat_id,attachment:attached});busy.remove();
    const t=typeof r.text==='string'&&r.text.trim()?r.text:'Bu görev için bir yanıt dönmedi.';
    // Keep a single result in chat; no raw trace or duplicated question list.
-   const box=response(r.artifacts?.length&&t.startsWith('Sahne kaydedildi:')?'Sahne hazır.':t,r.sensitive);
-   if(!r.sensitive)showArtifacts(r.artifacts,box);
+   const box=response(r.artifacts?.length&&t.startsWith('Sahne kaydedildi:')?'Sahne hazır.':t,r.sensitive,r.artifacts);
    try{await showApprovals(r.pending_approvals,box);}catch{node('pending','Onay isteği şu an yüklenemedi.',box);}
  }catch(err){busy.textContent=err instanceof Error&&err.message!=='Failed to fetch'?err.message:'Bu işi tamamlayamadım. İstersen yeniden gönder.';el('sentence').value=sentence;}
  finally{el('send').disabled=false;file.disabled=false;end();}

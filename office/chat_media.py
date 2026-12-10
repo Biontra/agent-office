@@ -18,6 +18,17 @@ from .secretary import OfficeReply
 
 MAX_BYTES = 64 * 1024 * 1024
 TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
+_TR_FOLD = str.maketrans("çğıöşü", "cgiosu")
+_SECONDS = {"bir": 1, "iki": 2, "uc": 3, "dort": 4, "bes": 5, "alti": 6,
+            "yedi": 7, "sekiz": 8, "dokuz": 9, "on": 10, "yarim": 0.5}
+_EDGE = re.compile(r"\b(ilk|son)\s+(\d{1,3}(?:[.,]\d{1,2})?|" +
+                   "|".join(_SECONDS) + r")\s*(?:saniye\w*|sn)\b")
+_EDIT = re.compile(r"\b(?:kes(?:iver(?:sene)?|sene|er|ebilir)?|"
+                   r"(?:kirp|at)(?:iver(?:sene)?|sana|ar|abilir)?|"
+                   r"cikar(?:iver(?:sene)?|sana|ir|abilir)?|temizle(?:sene|r|yebilir)?)\b")
+_NO_EDIT = re.compile(r"\b(?:(?:kes(?:iver)?|kirp|cikar|at)(?:m[ae])\w*|dokunma\w*|"
+                      r"sadece\s+(?:olc|analiz|raporla))\b")
+
 VIDEO_RESULT = re.compile(r"^kurgu hazır: outbox/video/([^/\\]+\.mp4)$")
 SCENE_POLICY = ("sandbox allow-scripts; default-src 'none'; "
                 "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.180.0/ "
@@ -60,6 +71,49 @@ def artifact(root, section, name):
         return None
     return {"url": f"/chat/output/{section}/{quote(name)}",
             "label": "Sahneyi aç" if section == "scenes" else "Düzenlenen videoyu aç"}
+
+
+class ChatNotes:
+    """Serve only notes actually produced during this chat server's lifetime."""
+    def __init__(self, root):
+        self.root = root.resolve() / "memory" / "notes"
+        self.links = OrderedDict()
+        self.lock = Lock()
+
+    def _file(self, path):
+        try:
+            return path if path.is_relative_to(self.root) and path.resolve() == path and path.is_file() else None
+        except (OSError, RuntimeError, ValueError):
+            return None
+
+    def issue(self, receipt, course=""):
+        old = Path(receipt)
+        if len(old.parts) == 1:
+            folder = "diger" if not course or course == "ders bulunamadı" else re.sub(r"[^\w\-]", "_", course)
+            path = self.root / folder / old
+        elif len(old.parts) == 4 and old.parts[:2] == ("memory", "notes"):
+            path = self.root.joinpath(*old.parts[2:])
+        else:
+            return None
+        if path.suffix != ".md" or "\\" in receipt or not self._file(path):
+            return None
+        ticket = uuid4().hex
+        with self.lock:
+            self.links[ticket] = (path, monotonic())
+            while len(self.links) > 256:
+                self.links.popitem(last=False)
+        return {"url": f"/chat/output/notes/{ticket}", "label": "Ders notunu aç"}
+
+    def get(self, ticket):
+        with self.lock:
+            row = self.links.get(ticket)
+            if row is None:
+                return None
+            path, saved = row
+            if monotonic() - saved > 3600:
+                self.links.pop(ticket, None)
+                return None
+        return self._file(path)
 
 
 class ChatMedia:
@@ -116,14 +170,14 @@ class ChatMedia:
         def reply(text, approvals=()):
             return OfficeReply(tid, text, [AgentOutput("video-editor", text)], list(approvals), "answer")
         spec = load_agents(self.agents_dir, skipped=[]).get("video-editor")
-        words = sentence.casefold().replace("i\u0307", "i")
-        edge = re.search(r"\b(ilk|son)\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:saniye\w*|sn)\b", words)
-        editing = bool(re.search(r"\b(?:(?:kes|at|çıkar)iver(?:sene)?|kırp(?:ıver(?:sene)?|sana)?|(?:kes|at|çıkar)(?:sana)?|temizle(?:sene)?)\b", words))
-        analysis_only = bool(re.search(r"\b(?:kesme|kesiverme|kırpma|atmayıver|dokunma|sadece\s+(?:ölç|analiz|raporla))\b", words))
+        words = sentence.casefold().replace("i\u0307", "i").translate(_TR_FOLD)
+        edge = _EDGE.search(words)
+        editing = bool(_EDIT.search(words))
+        analysis_only = bool(_NO_EDIT.search(words))
         if analysis_only:
             return reply(f"{name}: {duration:.2f} saniye. Video değiştirilmedi.")
         if editing and edge:
-            n = float(edge[2].replace(",", "."))
+            n = _SECONDS[edge[2]] if edge[2] in _SECONDS else float(edge[2].replace(",", "."))
             if not math.isfinite(n) or not 0 < n < duration:
                 return reply(f"Klip {duration:.2f} saniye. Bundan kısa bir kesme süresi yaz.")
             cuts = [(0, n)] if edge[1] == "ilk" else [(duration - n, duration)]

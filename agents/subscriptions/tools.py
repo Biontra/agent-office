@@ -238,7 +238,7 @@ def _fallback_summary(text: str, sources: dict, task: str = "") -> str:
         kur = str(sources.get("kur") or "").strip()
         if kur and kur != "USD abonelik yok":
             lines.append(kur)
-    lines.append("Not: model cevabı eksik kaldı, bu satırlar kaynak verilerden kodla yazıldı. İptal kararı sende.")
+    lines.append("Yenileme tarihleri son ödemeye göre tahminidir.")
     return "\n".join(lines)
 
 
@@ -286,32 +286,74 @@ def unreadable(reason: str) -> dict[str, str]:
     return {"_skip_model": "1", "_metin": f"okunamadı: {reason}"}
 
 
+def _focused_prices(task: str, context: dict) -> list[str]:
+    q = _fold(str(context.get("sentence") or task))
+    if context.get("trigger") or re.search(r"toplam|yenile|kullanım|kullanim|token|fatura|kaç tl|kac tl|kaç lira|planlarını", q):
+        return []
+    if not re.search(r"kaç para|kac para|fiyat|ücret|ucret|tutar|kaç usd|kac usd|kaç dolar|kac dolar", q):
+        return []
+    return [vendor for rx, vendor in KNOWN_VENDORS.items() if re.search(r"\b(?:" + rx + r")\b", q)]
+
+
+def _recorded_prices(folder: Path, vendors: list[str], today: date) -> str:
+    rows, bad = _read_folder(folder)
+    subs = {s.vendor: s for s in find_subscriptions([t for t in rows if t.date <= today])}
+    lines = []
+    for vendor in vendors:
+        sub = subs.get(vendor)
+        if sub is None:
+            lines.append(f"{vendor}: ekstrede doğrulayabildiğim bir ödeme yok.")
+        else:
+            amount = f"{sub.amount:.2f}".rstrip("0").rstrip(".").replace(".", ",")
+            lines.append(f"{vendor} için ekstredeki son ödeme {amount} {sub.currency} ({sub.last_date:%d.%m.%Y}).")
+    if bad:
+        lines.append("Bazı ekstre satırları okunamadı.")
+    return "\n".join(lines + ["Güncel liste fiyatı bu kayıtlardan doğrulanamaz."])
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
+    vendors = _focused_prices(task, context)
+    if vendors:
+        names = " ve ".join(vendors)
+        configured = env.get("STATEMENT_DIR")
+        if not configured or not Path(configured).is_dir():
+            answer = f"{names} için erişebildiğim bir ödeme kaydı yok. Güncel fiyatı doğrulayamadım."
+        else:
+            try:
+                answer = _recorded_prices(Path(configured), vendors, context.get("today") or date.today())
+            except Exception:
+                answer = f"{names} tutarını doğrulayamadım; ekstreyi okuyamadım."
+        return {"_skip_model": "1", "recorded_price_verified": "1", "_metin": answer}
     sample = [name for name, key in (("ekstre", "STATEMENT_DIR"), ("fatura", "INBOX_DIR")) if not env.get(key)]
     folder = Path(env.get("STATEMENT_DIR") or REPO_ROOT / "examples" / "statement")
     if not folder.is_dir():
-        return unreadable(f"ekstre klasörü yok ({folder}); abonelikler ve faturalar bilinmiyor")
+        return unreadable("ekstrelere erişemedim; abonelik tutarları doğrulanamadı")
     try:
         out = _gather(context, env, folder)
         if sample:  # sample data may be shown, but never as the user's own: the answer is labelled
             # the label names only the part that is sample: a real statement with sample invoices is still real
-            what = {"ekstre": ("STATEMENT_DIR", "abonelikler"), "fatura": ("INBOX_DIR", "faturalar")}
-            out["veri_kaynagi"] = ("ÖRNEK VERİ: " + ", ".join(f"{what[n][0]} boş, {what[n][1]}" for n in sample)
-                                   + " sahte örneklerdir, kullanıcının gerçek verisi değil.")
+            parts = {"ekstre": "abonelik tutarları", "fatura": "faturalar"}
+            out["veri_kaynagi"] = ("ÖRNEK VERİ: " + " ve ".join(parts[n] for n in sample)
+                                   + " örnektir, senin gerçek verin değil.")
         return out
-    except Exception as exc:
-        return unreadable(f"{type(exc).__name__}: {exc}")
+    except Exception:
+        return unreadable("ekstre veya fatura kayıtları okunamadı")
 
 
-def _gather(context: dict, env, folder: Path) -> dict[str, str]:
-    today = context.get("today") or date.today()
+def _read_folder(folder: Path) -> tuple[list[Txn], int]:
     txns, bad = [], 0
     for path in sorted(folder.glob("*")):
         if path.suffix.lower() in (".csv", ".pdf"):
             rows, n = read_statement(path)
             txns += rows
             bad += n
+    return txns, bad
+
+
+def _gather(context: dict, env, folder: Path) -> dict[str, str]:
+    today = context.get("today") or date.today()
+    txns, bad = _read_folder(folder)
     # A row dated after today is not a charge yet (sample statements run ahead); counting it
     # pushed renewals a month too far ("Gemini 09.01" while it renews on 09.12).
     subs = find_subscriptions([t for t in txns if t.date <= today])
@@ -336,7 +378,7 @@ def _gather(context: dict, env, folder: Path) -> dict[str, str]:
         "bu_hafta": this_week(subs, today),
         "aylik_toplam": _totals(subs) or "abonelik yok",
         "kullanim": "\n".join(usage_lines),
-        "faturalar": f"okunamadı: fatura klasörü yok ({inbox})" if invoices is None
+        "faturalar": "okunamadı: fatura kayıtlarına erişemedim" if invoices is None
         else "\n".join(invoices) or "fatura yok",
     }
     if bad:

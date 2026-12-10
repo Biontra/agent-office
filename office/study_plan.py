@@ -8,10 +8,17 @@ _REQUEST = re.compile(
     r"\b(?:calisma (?:plani|programi|rutini)|calismak icin (?:bir )?(?:plan|program)|"
     r"nasil calisayim|nasil tekrar edeyim|(?:tekrar|ders) plani)\b"
 )
+_DAY_WORDS = {"iki": 2, "uc": 3, "dort": 4, "bes": 5, "alti": 6, "yedi": 7,
+              "sekiz": 8, "dokuz": 9, "on": 10}
+_DAY_COUNT = re.compile(r"\b(\d{1,2}|iki|uc|dort|bes|alti|yedi|sekiz|dokuz|on)\s+gun(?:de|luk|e)?\b")
+_DAILY_PLAN = re.compile(r"\b(?:gunluk|gun gun|gunlere bol)\b[^.!?]{0,50}\b(?:plan|program)\w*\b")
+_PREP_PLAN = re.compile(r"\b(?:hazirlan\w*|tekrar|calis\w*)\b[^.!?]{0,50}\b(?:plan|program)\w*\b")
+_PLAN_ACTION = re.compile(r"\bplan(?:i|ini)?\s+(?:yap|cikar|hazirla|oner)\w*\b")
+_ACADEMIC = re.compile(r"\b(?:calis\w*|sinav\w*|quiz\w*|vize\w*|final\w*|tekrar\w*)\b")
 _DURATION = r"(?:(?P<minutes>\d{1,3})\s*(?:dakika\w*|dk\b)|(?P<half>yarim\s+saat(?:im|lik)?\b))"
 _TIME = re.compile(r"\b" + _DURATION)
 _REVISE = re.compile(
-    r"(?:yok[, ]+|hayir[, ]+|bunu |plani |sadece |maksimum )?"
+    r"(?:(?:yok|hayir)[, ]+(?:ya[, ]+)?|bunu |plani |sadece |maksimum )?"
     + _DURATION
     + r"(?: var(?:mis)?| olsun| yapabilir misin| yap)?"
 )
@@ -56,19 +63,56 @@ _GENERIC = (
 )
 
 
+def _multi_plan(course, steps, days, minutes, provided):
+    if not 2 <= days <= 14:
+        return "Bunu 2–14 günlük bir çalışma planına bölebilirim. Kaç güne yayalım?"
+    if not 10 <= minutes <= 180:
+        return "Gün başına 10–180 dakika ayırarak bir plan çıkarabilirim. Günde kaç dakikan var?"
+    suggested = "" if provided else " (öneri)"
+    parts = [f"{course} için {days} günlük çalışma planı · günde {minutes} dk{suggested}.",
+             f"1. gün · Nerede eksik olduğunu bul. {steps[0]} Kalan sürede bir örneği notsuz çöz ve takıldığın adımı işaretle."]
+    middle = (
+        f"Zayıf konuyu çalış. {steps[1]} Oturum sonunda neyi tekrar edeceğini bir satır yaz.",
+        f"Yanlışlara dön. {steps[2]} Sonunda aynı adımı içeren yeni bir soru çöz.",
+        "Karışık tekrar yap. Bir eski ve bir yeni konu seç; iki yöntemi ne zaman kullanacağını notsuz anlat. Sonra birer soru çöz.",
+    )
+    for n in range(2, days):
+        parts.append(f"{n}. gün · {middle[(n - 2) % len(middle)]}")
+    parts.append(f"{days}. gün · Sınav provası. Konuları karıştır, çözüm açmadan süre tut. Son bölümde "
+                 "yanlışlarını nedenlerine göre ayır ve en çok puan kaybettiren adımı yeniden çöz.")
+    parts.append("Bu bir çalışma önerisi; takvime kayıt eklemedim.")
+    return "\n".join(parts)
+
+
 class StudyPlan:
     def __init__(self):
         self._last = OrderedDict()
         self._lock = Lock()
 
+    @staticmethod
+    def _course(q):
+        return next(((name, steps) for rx, name, steps in _COURSES if re.search(rx, q)),
+                    ("Çalışma", _GENERIC))
+
     def respond(self, key, q):
-        has_plan = bool(_REQUEST.search(q)) and not _SCHEDULE.search(q)
+        day_count = _DAY_COUNT.search(q)
+        scheduling = bool(_SCHEDULE.search(q))
+        has_plan = not scheduling and bool(_REQUEST.search(q) or (_ACADEMIC.search(q) and _PLAN_ACTION.search(q)))
+        has_multi = bool(day_count and not scheduling and
+                         (has_plan or _DAILY_PLAN.search(q) or _PREP_PLAN.search(q)))
         duration = _TIME.search(q)
+        if has_multi:
+            count = day_count[1]
+            days = int(count) if count.isdigit() else _DAY_WORDS[count]
+            course, steps = self._course(q)
+            minutes = (30 if duration["half"] else int(duration["minutes"])) if duration else 60
+            with self._lock:
+                self._last.pop(key, None)
+            return _multi_plan(course, steps, days, minutes, bool(duration))
         with self._lock:
             prev = self._last.pop(key, None)
             if has_plan:
-                course, steps = next(((name, steps) for rx, name, steps in _COURSES if re.search(rx, q)),
-                                     ("Çalışma", _GENERIC))
+                course, steps = self._course(q)
             elif prev and monotonic() - prev[0] < 1800 and duration and _REVISE.fullmatch(q):
                 _, course, steps = prev
             else:

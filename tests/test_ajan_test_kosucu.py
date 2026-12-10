@@ -1098,7 +1098,8 @@ def test_d2_threejs_06_gorev_bos_konu_dosyanin_ilk_satirindan(tmp_path):
     assert g["gorev"] == ""
     r = _kos_ajan(tmp_path, "threejs-explainer", [g], kuru=True,
                   call=_ideal_call(_ideal("threejs-explainer")["threejs-explainer-06"]))[0]
-    assert r["gecti"] and "outbox/scenes/fens111_fizik_-_ders_3_kuvvet_ve_hareket.html" in r["cikti"]
+    assert r["gecti"] and "Sahne kaydedildi: fens111_fizik_-_ders_3_kuvvet_ve_hareket.html" in r["cikti"]
+    assert "outbox/scenes/" not in r["cikti"]
     yanki = _kos_ajan(tmp_path, "threejs-explainer", [g], kuru=True)[0]
     assert yanki["durum"] == "ok" and not yanki["olcmuyor"]  # görev yine modeli ölçüyor
 

@@ -108,6 +108,32 @@ class Store:
             )
             return cur.lastrowid
 
+    def replace_calendar_approval(self, old_id: int, task_id: str, payload: dict, reason: str) -> int:
+        """Supersede an undecided calendar draft and queue its replacement in one transaction."""
+        from office.executors import approval_allowed
+        if not approval_allowed("calendar_write", payload):
+            raise ValueError("invalid calendar draft")
+        with self._conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            old = c.execute("SELECT * FROM approvals WHERE id=? AND action='calendar_write' AND status='pending'",
+                            (old_id,)).fetchone()
+            if old is None:
+                raise ValueError("calendar draft is no longer pending")
+            if self._approval(old)["payload"] == payload:
+                return old_id
+            rows = c.execute("SELECT * FROM approvals WHERE status='pending' AND action='calendar_write' "
+                             "AND id!=?", (old_id,)).fetchall()
+            c.execute("UPDATE approvals SET status='superseded' WHERE id=?", (old_id,))
+            for row in rows:
+                if self._approval(row)["payload"] == payload:
+                    return row["id"]
+            cur = c.execute(
+                "INSERT INTO approvals (ts, task_id, agent, action, payload, reason, source)"
+                " VALUES (?,?,?,?,?,?,?)",
+                (datetime.now().isoformat(timespec="seconds"), task_id, "secretary", "calendar_write",
+                 json.dumps(payload, ensure_ascii=False), reason, "user"))
+            return cur.lastrowid
+
     def pending_duplicate(self, agent: str, action: str, payload: dict) -> int | None:
         """Id of an identical approval that is still pending, if any."""
         body = json.dumps(payload, ensure_ascii=False)
@@ -131,8 +157,13 @@ class Store:
                 rows = c.execute("SELECT * FROM approvals WHERE status=? ORDER BY id", (status,)).fetchall()
         return [self._approval(r) for r in rows]
 
-    def decide(self, approval_id: int, approved: bool) -> dict:
+    def decide(self, approval_id: int, approved: bool, *, validator=None) -> dict:
         with self._conn() as c:
+            if validator is not None:
+                c.execute("BEGIN IMMEDIATE")
+                row = c.execute("SELECT * FROM approvals WHERE id=? AND status='pending'", (approval_id,)).fetchone()
+                if row is not None and not validator(row["action"], self._approval(row)["payload"]):
+                    raise ValueError(f"{approval_id}: zaten unavailable")
             # one conditional UPDATE: of two concurrent approves exactly one wins
             cur = c.execute("UPDATE approvals SET status=? WHERE id=? AND status='pending'",
                             ("approved" if approved else "rejected", approval_id))
@@ -149,6 +180,14 @@ class Store:
             (total,) = c.execute("SELECT COALESCE(SUM(cost_usd), 0) FROM traces WHERE ts LIKE ?",
                                  (month + "%",)).fetchone()
         return float(total)
+
+    def cover_pending_approval(self, approval_id: int, replacement_id: int) -> bool:
+        """Do not overwrite an approval decision already made in another request."""
+        with self._conn() as c:
+            cur = c.execute("UPDATE approvals SET status='covered' WHERE id=? AND status='pending' "
+                            "AND EXISTS (SELECT 1 FROM approvals WHERE id=? AND status='pending')",
+                            (approval_id, replacement_id))
+            return cur.rowcount == 1
 
     def set_approval_status(self, approval_id: int, status: str) -> None:
         with self._conn() as c:

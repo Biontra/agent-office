@@ -366,20 +366,29 @@ class CalendarChat:
         title = strip_fillers(title)
         return title, date, clock, hint
 
-    def _draft(self, day, clock_time, title, end_time=None):
+    def _draft(self, day, clock_time, title, end_time=None, *, replaces=None):
         start = datetime.combine(day, clock_time)
         end = datetime.combine(day, end_time) if end_time and end_time > clock_time else start + timedelta(hours=1)
         task = uuid4().hex[:12]
         payload = {"summary": title, "start": start.isoformat(), "end": end.isoformat()}
-        approval = self.store.pending_duplicate("secretary", "calendar_write", payload)
-        if approval is not None:
-            return OfficeReply(task, f"“{title}” ({start:%d.%m.%Y %H:%M}) zaten onay bekliyor; aynı kartı yeniden "
-                                     "gösteriyorum, ikinci kayıt açmadım.", pending_approvals=[approval], kind="answer")
-        approval = self.store.add_approval(task, "secretary", "calendar_write", payload,
-                                           "Takvim kaydı için kullanıcı onayı gerekir.", "user")
+        reason = "Takvim kaydı için kullanıcı onayı gerekir."
+        changed = ""
+        if replaces is not None:
+            try:
+                approval = self.store.replace_calendar_approval(replaces, task, payload, reason)
+            except ValueError:
+                return _ask("Önceki taslak artık onay beklemiyor. Yeni bir takvim kaydı oluşturmamı ister misin?")
+            if approval != replaces:
+                changed = "Önceki onay kartı artık geçerli değil. "
+        else:
+            approval = self.store.pending_duplicate("secretary", "calendar_write", payload)
+            if approval is not None:
+                return OfficeReply(task, f"“{title}” ({start:%d.%m.%Y %H:%M}) zaten onay bekliyor; aynı kartı yeniden "
+                                         "gösteriyorum, ikinci kayıt açmadım.", pending_approvals=[approval], kind="answer")
+            approval = self.store.add_approval(task, "secretary", "calendar_write", payload, reason, "user")
         minutes = int((end - start).total_seconds() // 60)
         length = f"{minutes // 60} saatlik" if minutes % 60 == 0 else f"{minutes} dakikalık"
-        return OfficeReply(task, f"“{title}” için {start:%d.%m.%Y %H:%M} başlangıç ve {length} süreyle taslak hazırladım. "
+        return OfficeReply(task, changed + f"“{title}” için {start:%d.%m.%Y %H:%M} başlangıç ve {length} süreyle taslak hazırladım. "
                                  "Henüz takvime eklemedim; onaylarsan yerel takvime eklerim.",
                            pending_approvals=[approval], kind="answer")
 
@@ -388,15 +397,17 @@ class CalendarChat:
         verb = _VERB.search(lower_tr(sentence.strip()))
         if self.store is None or not verb or not verb["verb"].startswith(_MOVE):
             return None
-        from .secretary import _pending_calendar, _same_event
-        payload = _pending_calendar(self.store)
-        if payload is None or not _same_event(title, payload["summary"]):
+        from .secretary import _pending_calendar
+        row = _pending_calendar(self.store, title)
+        if row is None:
             return None
+        payload = row["payload"]
         start, end = datetime.fromisoformat(payload["start"]), datetime.fromisoformat(payload["end"])
         if day == today and start.time() < _now_time():
             return None
         new_end = datetime.combine(day, start.time()) + (end - start)
-        return self._draft(day, start.time(), payload["summary"], new_end.time() if new_end.date() == day else None)
+        return self._draft(day, start.time(), payload["summary"], new_end.time() if new_end.date() == day else None,
+                           replaces=row["id"])
 
     def _past(self, key, day, title, hint, start):
         """Bugün geçmiş saat: geçmişe kayıt açılmaz, başka saat sorulur (anahtar varsa cevap bağlanır)."""

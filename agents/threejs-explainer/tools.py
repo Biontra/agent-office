@@ -109,10 +109,19 @@ def _runtime_findings(js: str, tmp: Path, run) -> list[str]:
     return found
 
 
-def render_page(js: str, title: str, seconds: int) -> str:
+def render_page(js: str, title: str, seconds: int, *, offline: bool = False) -> str:
     seconds = max(MIN_SECONDS, min(MAX_SECONDS, int(seconds)))
     safe_title = title.replace("<", "").replace(">", "").replace("&", "")
     page = SHELL.read_text()
+    if offline:
+        # Keep the built-in artifact usable after download and when an embedded browser blocks the CDN.
+        # The vendored MIT-licensed CJS build has no require() dependencies; only its exports object is needed.
+        library = SHELL.parent / "vendor"
+        vendor = (library / "three.cjs").read_text(encoding="utf-8").replace("</", "<\\/")
+        license_text = (library / "LICENSE").read_text(encoding="utf-8")
+        page = page.replace('import * as THREE from "three";',
+                            "const THREE = (() => { const exports = {};\n/*\n" + license_text +
+                            "\n*/\n" + vendor + "\nreturn exports; })();", 1)
     page = page.replace("__TITLE_JSON__", json.dumps(safe_title, ensure_ascii=False))
     page = page.replace("__TITLE__", safe_title).replace("__SECONDS__", str(seconds))
     js = js.replace("</", "<\\/").replace("<!--", "<\\!--")  # defence in depth
@@ -231,6 +240,59 @@ function update(t) {
 """
 
 
+# Show the fixed example a=(2,0,0), b=(0,2,0), a×b=(0,0,4), to scale.
+# Use an oblique orbit to keep the base plane and its normal visible simultaneously.
+CROSS_PRODUCT_EXAMPLE = CONE_EXAMPLE[CONE_EXAMPLE.index("function makeLabel"):CONE_EXAMPLE.index("function buildScene")] + """
+let view, aim;
+function buildScene(THREE, scene, camera) {
+  scene.background = new THREE.Color(0x101a31);
+  const origin = new THREE.Vector3(0, 0, 0);
+  const a = new THREE.Vector3(2, 0, 0);
+  const b = new THREE.Vector3(0, 2, 0);
+  const c = a.clone().cross(b);
+  function arrow(vec, name, color, labelAt) {
+    const dir = vec.clone().normalize();
+    const arrow = new THREE.ArrowHelper(dir, origin, vec.length(), color, 0.32, 0.20);
+    arrow.line.visible = false;
+    scene.add(arrow);
+    const length = vec.length() - 0.29;
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.031, 0.031, length, 12),
+                                 new THREE.MeshBasicMaterial({color}));
+    shaft.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
+    shaft.position.copy(dir).multiplyScalar(length / 2);
+    scene.add(shaft);
+    const label = makeLabel(THREE, name, "#" + color.toString(16));
+    label.position.copy(labelAt);
+    scene.add(label);
+  }
+  arrow(a, "a = (2,0,0)", 0xffc85f, new THREE.Vector3(2.2, -0.55, 0));
+  arrow(b, "b = (0,2,0)", 0x5ee6b0, new THREE.Vector3(0, 2.6, 0));
+  arrow(c, "a × b = (0,0,4)", 0x85c7ff, new THREE.Vector3(0.22, -0.58, 3.8));
+  const square = new THREE.Mesh(new THREE.PlaneGeometry(2, 2),
+    new THREE.MeshBasicMaterial({color: 0x6c88ee, opacity: 0.26, transparent: true, side: THREE.DoubleSide}));
+  square.position.set(1, 1, 0);
+  scene.add(square);
+  view = camera;
+  aim = new THREE.Vector3(0.7, 0.8, 1.65);
+  update(0);
+}
+function update(t) {
+  const angle = 0.82 + 0.16 * Math.sin(t * 0.34);
+  view.position.set(13 * Math.sin(angle), 7.3, 13 * Math.cos(angle));
+  view.lookAt(aim);
+}
+"""
+
+
+def _cross_example_for(topic: str) -> bool:
+    q = _duration(topic.lower())[0]
+    q = re.sub(r"\b(?:3\s*[bd]|1080\s*[x×]\s*1920)\b", "", q)
+    # Do not replace requested custom math, different vectors or dot-product comparisons with this demo.
+    if re.search(r"skal[eâ]r|noktasal|iç çarp|dot product|karma|üçlü|karşılaştır|verdiğim|önceki|=|\d", q):
+        return False
+    return bool(re.search(r"vekt[öo]r(?:el)?\s+çarp[ıi]m|cross product", q))
+
+
 def _cone_example_for(topic: str) -> bool:
     q = topic.lower()
     return ("koni" in q and "taban" in q and "yüksekli" in q
@@ -240,11 +302,17 @@ def _cone_example_for(topic: str) -> bool:
 def built_in_scene(out, sources: dict, context: dict) -> bool:
     topic = sources.get("konu", "")
     original = str(context.get("sentence") or context.get("task") or "")
+    if _cross_example_for(topic) and _cross_example_for(original):
+        out.text = ("Sarı a ve yeşil b aynı düzlemde; mavi a × b oku ikisine de dik. "
+                    "Bu örnekte a × b = (0, 0, 4). Yönü sağ el kuralı, uzunluğu ise "
+                    "a ve b'nin oluşturduğu karenin alanı (2 × 2 = 4) verir.")
+        _save_scene(out, {**sources, "konu": "Vektörel çarpım"}, context, CROSS_PRODUCT_EXAMPLE, offline=True)
+        return True
     if not _cone_example_for(topic) or not _cone_example_for(original):
         return False
     out.text = ("Sarı ok, tabanın merkezinden kenarına uzanan yarıçapı gösterir. "
                 "Mercan renkli ok, taban merkezinden tepeye çıkan dik yüksekliği gösterir.")
-    _save_scene(out, sources, context, CONE_EXAMPLE)
+    _save_scene(out, {**sources, "konu": "Koninin tabanı ve yüksekliği"}, context, CONE_EXAMPLE, offline=True)
     return True
 
 
@@ -256,17 +324,17 @@ def after_run(out, sources: dict, context: dict) -> None:
     _save_scene(out, sources, context, js)
 
 
-def _save_scene(out, sources: dict, context: dict, js: str) -> None:
+def _save_scene(out, sources: dict, context: dict, js: str, *, offline: bool = False) -> None:
     topic = sources.get("konu") or "sahne"
     out.errors.extend(check_explanation(out.text, sources.get("konu") or ""))
     findings = check_scene_js(js)
     if findings:
         out.errors.extend(findings)
         return
-    page = render_page(js, topic, int(sources.get("sure") or DEFAULT_SECONDS))
+    page = render_page(js, topic, int(sources.get("sure") or DEFAULT_SECONDS), offline=offline)
     folder = Path(context.get("office_dir") or REPO_ROOT) / "outbox" / "scenes"
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{_slug(topic)}.html"
     path.write_text(page, encoding="utf-8")
     out.saved_scene = f"outbox/scenes/{path.name}"
-    out.text = f"{out.text.rstrip()}\n\nSahne kaydedildi: {path}"
+    out.text = f"{out.text.rstrip()}\n\nSahne kaydedildi: {path.name}"

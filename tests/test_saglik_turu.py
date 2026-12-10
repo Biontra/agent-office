@@ -285,7 +285,8 @@ def test_subscriptions_missing_invoice_dir_is_said_in_answer(store, tmp_path):
                      "today": date(2026, 12, 7), "usage_roots": {}, "store": None,
                      "fx_fetch": lambda *a, **k: None},
                     store=store, task_id="t", call=_says("Claude 20.00 USD, sonraki 09.12.2026. Fatura yok."))
-    assert "okunamadı: fatura klasörü yok" in out.text
+    assert "fatura kayıtlarına erişemedim" in out.text
+    assert str(tmp_path / "yok") not in out.text
 
 
 def test_subscriptions_bad_csv_rows_are_counted(store, tmp_path):

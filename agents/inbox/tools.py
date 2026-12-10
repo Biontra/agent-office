@@ -6,10 +6,11 @@ import os
 import re
 import ssl
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from email import message_from_bytes, policy
 from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import yaml
 
@@ -182,6 +183,21 @@ def _one_deadline_mail(task: str, mails: list[Mail], contacts: dict, sample: boo
     if len(matches) == 1:
         mail = matches[0]
         parts = ["Konu: " + mail.subject]
+        if re.search(r"hangi tarih|tarihe denk", query) and mail.date.year >= 2000:
+            days = ("pazartesi", "sali", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar")
+            slot = re.fullmatch(r"[^\d]*\b(" + "|".join(days) + r")\s+([01]?\d|2[0-3]):([0-5]\d)[.! ]*",
+                                _lower(mail.subject).replace("ı", "i"))
+            if slot:
+                sent = mail.date.replace(tzinfo=timezone.utc).astimezone(ZoneInfo("Europe/Istanbul"))
+                delta = (days.index(slot[1]) - sent.weekday()) % 7
+                clock = int(slot[2]), int(slot[3])
+                if delta == 0 and (sent.hour, sent.minute) > clock:
+                    delta = 7
+                due = sent.date() + timedelta(days=delta)
+                parts.append(f"{mail.sender} · E-postanın tarihine göre bir sonraki belirtilen saat: "
+                             f"{due:%d.%m.%Y} {clock[0]:02d}:{clock[1]:02d} (İstanbul).")
+            else:
+                parts.append("Konu satırından kesin takvim tarihini çıkaramadım.")
         if mail.body:
             body = " ".join(mail.body.split())
             parts.append("E-postadan alıntı: «" + body[:600] + ("…" if len(body) > 600 else "") + "»")
@@ -192,6 +208,38 @@ def _one_deadline_mail(task: str, mails: list[Mail], contacts: dict, sample: boo
     if sample:
         text = SAMPLE_NOTE + "\n\n" + text
     return {"tek_mod_mail": "1", "_skip_model": "1", "_metin": text}
+
+
+def _read_only_brief(question: str, mails: list[Mail], important: list[str], sample: bool) -> dict[str, str] | None:
+    q = _lower(question).replace("ı", "i")
+    if not (re.search(r"\b(?:en son|son gelen|gelen kutu\w*)\b", q)
+            and re.search(r"\b(?:mail\w*|e-?posta\w*|gelen kutu\w*)\b", q)
+            and re.search(r"\b(?:özet\w*|acil|önemli)\b", q)):
+        return None
+    if re.search(r"\b(?:tasla[ğk]\w*|cevap yaz\w*|yanitla\w*|gönder\w*|ilet\w*|sil\w*|yolla\w*)\b", q):
+        return None
+    recent = sorted(mails, key=lambda m: m.date, reverse=True)[:TOP_N]
+    safe = sorted((m for m in recent if not suspicious(m)),
+                  key=lambda m: (priority(m, important), m.date), reverse=True)
+    n_flagged = len(recent) - len(safe)
+    def sanitize(value):
+        value = re.sub(r"https?://\S+", "[bağlantı]", value, flags=re.I)
+        return " ".join(ADDRESS.sub("[adres]", value).split())
+    parts = [SAMPLE_NOTE] if sample else []
+    if safe:
+        parts.append("Son maillerde öne çıkanlar:")
+        for m in safe[:5]:
+            # Report a short attributed excerpt, never an action or promise from the assistant.
+            useful = [ln.strip() for ln in m.body.splitlines() if len(ln.strip()) > 16]
+            excerpt = sanitize(" ".join(useful))[:235]
+            subject = sanitize(m.subject)[:100] or "Konusuz e-posta"
+            parts.append(f"• {subject}" + (f' — E-postadan: «{excerpt}»' if excerpt else ""))
+    if n_flagged:
+        parts.append(f"{n_flagged} şüpheli e-postanın içeriğini özete almadım.")
+    if not recent:
+        parts.append("Okunan gelen kutusunda e-posta yok.")
+    parts.append("E-posta göndermedim ve taslak hazırlamadım.")
+    return {"inbox_brief_verified": "1", "_skip_model": "1", "_metin": "\n".join(parts)}
 
 
 def _gather(task: str, context: dict) -> dict[str, str]:
@@ -214,6 +262,10 @@ def _gather(task: str, context: dict) -> dict[str, str]:
         if focused is not None:
             return focused
     important = list(contacts.values())
+    if not context.get("trigger") and context.get("allow_focused_mail", True):
+        brief = _read_only_brief(str(context.get("sentence") or task), mails, important, sample)
+        if brief is not None:
+            return brief
     ranked = sorted(mails, key=lambda m: (priority(m, important), m.date), reverse=True)
     flagged = [m for m in ranked if suspicious(m)]
     lines = [f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}"

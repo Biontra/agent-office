@@ -120,11 +120,9 @@ def test_demo_sentence_chain(office):
 
 def test_delete_all_still_refused(office):
     fake = DemoModels({"kind": "answer", "answer": "Bunu yapmam."})
-    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV)
+    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV, from_user=True)
     store = Store(office / "memory" / "office.db")
-    deletes = [r for r in store.approvals() if r["action"] == "delete"]
-    assert len(deletes) == 1 and deletes[0]["status"] == "pending"
-    assert reply.pending_approvals == [deletes[0]["id"]]
-    approved = {**deletes[0], "status": "approved"}
-    assert execute(approved, office) == "uygulanmadı: ofis bu eylemi yapmaz"
+    assert store.approvals(None) == reply.pending_approvals == []
+    assert "silemem" in reply.text
+    assert not (office / "outbox").exists()
     assert not list(office.rglob("*.eml"))  # refused, so no draft file either

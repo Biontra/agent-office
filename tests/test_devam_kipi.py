@@ -2,11 +2,14 @@
 
 (a) bulut zinciri zorla yerele çevrilmemeli,
 (b) konusu farklı yeni istek önceki işe bağlanmamalı,
-(c) açık bir ekleme isteği soruya dönmemeli; geri alınamaz eylem onay kuyruğuna gitmeli,
+(c) tamamlanmış takvim taslağı onaya gitmeli; eksik taslak onay kuyruğuna girmemeli,
 (d) bulut tükenip yerele düşülürse cevapta görünür satır olmalı.
 Sahte model, ağ yok.
 """
 import json
+from datetime import date
+
+import pytest
 
 from office.secretary import LOCAL_FALLBACK_NOTE, handle
 from office.store import Store
@@ -94,18 +97,19 @@ def test_akademik_olmayan_yeni_konu_kendi_uzmanina_gider(tmp_path):
     assert [o.agent for o in reply.outputs if o.agent != "quality-gate"] == ["planner"]
 
 
-def test_devam_kipinde_acik_ekleme_istegi_soruya_donmez_ve_onaya_gider(tmp_path):
+@pytest.fixture
+def sabit_bugun(monkeypatch):
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 10))
+
+
+def test_devam_kipinde_saatli_ekleme_istegi_soruya_donmez_ve_onaya_gider(tmp_path, sabit_bugun):
     root = make_office(tmp_path, agents=("planner",))
-    fake = FakeModels(route(("planner", "Yarınki fizik quizini takvime ekle.")),
-                      agent_text="Takvime eklenecek.\nACTION: calendar_write")
-    reply = _ask(root, "yarına fizik quizi ekle", fake)
-    assert "İşlem yapmadım" not in reply.text, reply.text
-    assert reply.kind != "ask", reply.text
-    assert "planner" in fake.agents_run()
-    actions = [r["action"] for r in Store(root / "memory/office.db").approvals(None)
-               if r["status"] == "pending"]
-    assert "calendar_write" in actions, actions
-    assert reply.pending_approvals
+    fake = FakeModels({"kind": "answer", "answer": "İsteğini aldım."})
+    reply = _ask(root, "yarın saat 15:00 fizik quizi ekle", fake)
+    row, = Store(root / "memory/office.db").approvals()
+    assert reply.kind != "ask" and reply.pending_approvals == [row["id"]]
+    assert row["action"] == "calendar_write"
+    assert row["payload"]["start"] == "2026-12-11T15:00:00"
 
 
 # --- (a) yerele düşme notu yalnız kullanıcıya giden cevabı üreten adım düştüyse ---
@@ -178,8 +182,6 @@ def _planner_that_sticks_to_mail(systems=None):
     return call
 
 
-import pytest  # noqa: E402
-
 
 @pytest.mark.parametrize("sentence", [
     "türev konusunu bana göster",
@@ -193,8 +195,8 @@ def test_turkce_harfli_akademik_istek_onceki_mail_isine_baglanmaz(tmp_path, sent
     assert [o.agent for o in reply.outputs if o.agent != "quality-gate"] == ["course-librarian"], sentence
 
 
-def test_ayni_sohbette_konu_akisi_her_adim_dogru_ajana_gider(tmp_path):
-    """mail özeti -> türev anlat -> üç maddeye indir (devam) -> yarına fizik quizi ekle (onay)."""
+def test_ayni_sohbette_konu_akisi_her_adim_dogru_ajana_gider(tmp_path, sabit_bugun):
+    """mail özeti -> türev anlat -> üç maddeye indir (devam) -> yarın 15:00 fizik quizi ekle (onay)."""
     root = make_office(tmp_path, agents=("inbox", "course-librarian", "planner"))
     history: list = []
     turev = "Türev, limit ile tanımlanan anlık değişim oranıdır."
@@ -205,8 +207,7 @@ def test_ayni_sohbette_konu_akisi_her_adim_dogru_ajana_gider(tmp_path):
             return fake_response(turev if "course-librarian" in user else "Birleşik cevap.")
         if "sekreterisin" in system:
             if "quizi" in user:
-                # model adımı riskli kelime içermeden yazıyor
-                return fake_response(json.dumps(route(("planner", "fizik quizi için takvim"))))
+                return fake_response(json.dumps({"kind": "answer", "answer": "İsteğini aldım."}))
             if "üç maddeye" in user:
                 assert turev in user, "devam mesajı önceki türev cevabını görmeli"
                 return fake_response(json.dumps({"kind": "answer",
@@ -230,8 +231,8 @@ def test_ayni_sohbette_konu_akisi_her_adim_dogru_ajana_gider(tmp_path):
     assert ran(say("matematikten türev konusunu bana anlat")) == ["course-librarian"]
     third = say("bunu üç maddeye indir")
     assert third.kind == "answer" and "Anlık değişim" in third.text and ran(third) == []
-    fourth = say("yarına fizik quizi ekle")
-    assert ran(fourth) == ["planner"]
+    fourth = say("yarın saat 15:00 fizik quizi ekle")
+    assert all(name != "inbox" for name in ran(fourth))
     assert fourth.kind != "ask", fourth.text
     actions = [r["action"] for r in Store(root / "memory/office.db").approvals(None) if r["status"] == "pending"]
     assert "calendar_write" in actions, actions
@@ -240,16 +241,20 @@ def test_ayni_sohbette_konu_akisi_her_adim_dogru_ajana_gider(tmp_path):
 
 # --- (d) model adımı riskli kelime yazmasa da kullanıcının açık ekleme isteği onaya gider ---
 
-def test_devam_kipinde_adimda_riskli_kelime_yokken_ekleme_istegi_onaya_gider(tmp_path):
+def test_devam_kipinde_uzman_tam_taslak_sunarsa_onaya_gider(tmp_path):
     root = make_office(tmp_path, agents=("planner",))
-    fake = FakeModels(route(("planner", "fizik quizi için takvim")),
-                      agent_text="Takvime eklenecek.\nACTION: calendar_write")
+    # A specialist with a verified appointment time can supply a complete draft.
+    tools = root / "agents" / "planner" / "tools.py"
+    tools.write_text(tools.read_text() + """
+def actions(*args):
+    return [{'action': 'calendar_write', 'payload': {
+        'summary': 'fizik quizi', 'start': '2026-12-11T15:00:00', 'end': '2026-12-11T16:00:00'}}]
+""")
+    fake = FakeModels(route(("planner", "fizik quizi için takvim")), agent_text="Okul duyurusunda saat 15:00.")
     reply = _ask(root, "yarına fizik quizi ekle", fake)
-    assert reply.kind != "ask", reply.text
-    actions = [r["action"] for r in Store(root / "memory/office.db").approvals(None)
-               if r["status"] == "pending"]
-    assert "calendar_write" in actions, actions
-    assert reply.pending_approvals
+    row, = Store(root / "memory/office.db").approvals()
+    assert row["agent"] == "planner" and row["payload"]["start"] == "2026-12-11T15:00:00"
+    assert reply.kind != "ask" and reply.pending_approvals == [row["id"]]
 
 
 @pytest.mark.parametrize("sentence,step", [
@@ -257,29 +262,28 @@ def test_devam_kipinde_adimda_riskli_kelime_yokken_ekleme_istegi_onaya_gider(tmp
     ("29 aralığa tarhi finali ekle", "29 Aralık tarih finali kaydı oluştur."),
     ("yarına fizik quizi ekle", "fizik quizi için takvim"),
 ])
-def test_devam_kipinde_kontrolcu_senaryolari_onaya_gider(tmp_path, sentence, step):
-    """Kontrolcü S1b/S2b/S4: adımda riskli kelime yok; ilk mesajdaki gibi onay açılmalı, 'eklenecek' boş söz kalmamalı."""
+def test_devam_kipinde_saatsiz_taslak_onaya_gitmez(tmp_path, sentence, step):
+    """Bir tarih ve riskli fiil, eksik saatle yazılabilir bir takvim kaydı oluşturmaz."""
     root = make_office(tmp_path, agents=("planner", "inbox"))
     fake = FakeModels(route(("planner", step)), agent_text="Takvime eklenecek.\nACTION: calendar_write")
     reply = _ask(root, sentence, fake)
-    assert reply.pending_approvals, reply.text
-    actions = [r["action"] for r in Store(root / "memory/office.db").approvals(None) if r["status"] == "pending"]
-    assert "calendar_write" in actions, actions
+    assert reply.pending_approvals == []
+    assert Store(root / "memory/office.db").approvals(None) == []
 
 
-def test_onceki_turun_bekleyen_onayi_tamam_ile_onaylanmaz(tmp_path):
+def test_onceki_turun_bekleyen_onayi_tamam_ile_onaylanmaz(tmp_path, sabit_bugun):
     """Kontrolcü S3: 'tamam' önceki turun bekleyen onayını onaylamaz, yeni eylem de açmaz."""
     root = make_office(tmp_path, agents=("planner", "inbox"))
-    first = FakeModels(route(("planner", "Yarın fizik quizini takvime ekle.")),
-                       agent_text="Takvime eklenecek.\nACTION: calendar_write")
-    r1 = handle("yarına fizik quizi takvime ekle", office_dir=root, call=first, env=ENV, handoff=False,
+    first = FakeModels({"kind": "answer", "answer": "İsteğini aldım."})
+    first_request = "yarın saat 15:00 fizik quizi takvime ekle"
+    r1 = handle(first_request, office_dir=root, call=first, env=ENV, handoff=False,
                 from_user=True)
     assert r1.pending_approvals
     store = Store(root / "memory/office.db")
     before = {r["id"]: r["status"] for r in store.approvals(None)}
     for step in ("Önceki önerilen takvim kaydını uygula, takvime ekle.", "Önceki işi tamamla."):
         fake = FakeModels(route(("planner", step)), agent_text="Takvime eklenecek.\nACTION: calendar_write")
-        _ask(root, "tamam", fake, context=(("yarına fizik quizi takvime ekle", r1.text[:430]),))
+        _ask(root, "tamam", fake, context=((first_request, r1.text[:430]),))
     rows = store.approvals(None)
     assert all(r["status"] != "approved" for r in rows), rows
-    assert {r["id"]: r["status"] for r in rows if r["id"] in before} == before, rows
+    assert {r["id"]: r["status"] for r in rows} == before, rows

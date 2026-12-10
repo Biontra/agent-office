@@ -9,7 +9,10 @@ from ui.app import create_app
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="ffmpeg unavailable")
-def test_upload_approval_and_download_genuine_video(tmp_path, monkeypatch):
+@pytest.mark.parametrize("request_text", [
+    "Bunun başından ilk 1 saniyeyi kesiver", "ilk bir saniyeyi çıkarır mısın?",
+])
+def test_upload_approval_and_download_genuine_video(tmp_path, monkeypatch, request_text):
     monkeypatch.setenv("OFFICE_SCHEDULER", "0")
     (tmp_path / "office.yaml").write_text("{}\n")
     src = tmp_path / "source.mp4"
@@ -27,7 +30,7 @@ def test_upload_approval_and_download_genuine_video(tmp_path, monkeypatch):
         upload=c.post("/chat/upload", params=args, content=src.read_bytes(), headers=h)
         assert upload.status_code==200, upload.text
         ticket=upload.json()["id"]
-        q={"sentence":"Bunun başından ilk 1 saniyeyi kesiver","attachment":ticket,"chat_id":str(uuid4())}
+        q={"sentence":request_text,"attachment":ticket,"chat_id":str(uuid4())}
         assert c.post("/task",json=q).status_code==404
         neg=c.post("/task",json={**q,"sentence":"İlk 1 saniyeyi kesme","chat_id":thread})
         assert neg.json()["pending_approvals"] == []

@@ -14,6 +14,8 @@ from datetime import date
 from pathlib import Path
 
 from office.agent_runner import AgentOutput, approval_allowed, load_tools, run_agent
+from office.chat_continuity import small_talk_answer
+from office.executors import SUPPORTED_APPROVALS
 from office.config import AgentSpec, load_agents, load_office, step_labels, valid_agent_name
 from office.guard import mark_quoted, outside_quotes, risky_actions_in, wrap_untrusted
 from office.handoff import HANDOFF_WORDS, _fold as _handoff_fold, command_rest, wants_end
@@ -402,6 +404,10 @@ def _failed_steps(outputs: list[AgentOutput], *, verified: AgentOutput | None = 
     for label, out in zip(_output_labels(outputs), outputs):
         if out.agent == QUALITY_GATE:
             continue
+        src = out.sources or {}
+        if out.agent == "recording-notes" and src.get("_skip_model") == "1" and src.get("_metin"):
+            # The media result already shows a code-owned reason. Keep raw errors in the trace only.
+            continue
         why = [e for e in out.errors if e]
         if out is verified and out.agent == "quota-watch":
             # The reply uses the structured usage rows, not the model text that had formatting warnings.
@@ -430,13 +436,17 @@ def _conversation_payload(sentence, turns):
 
 
 def _is_repeated_alternative(sentence, answer, chat_context):
-    if not re.search(r"\b(?:başka|farklı|alternatif|yenisini)\b", sentence, re.I) or not answer:
+    topic = _fold_tr(sentence).translate(_ASCII_TR)
+    new_answer = re.search(r"\b(?:baska|farkli|alternatif|yenisini|sirada|sonraki adim|simdi ne)\b", topic)
+    nudged = re.fullmatch(r"[\W_]*(?:ee+|e peki)[\W_]*", topic)
+    if not (new_answer or nudged) or not answer:
         return False
     words = lambda text: re.findall(r"\w+", _fold_tr(text))
     return any(words(answer) == words(previous) for _, previous in chat_context if previous)
 
 
-def _answer_if_enough(sentence, chat_context, *, agents, store, task_id, chain, call, env, limits, budget):
+def _answer_if_enough(sentence, chat_context, *, agents, store, task_id, chain, call, env, limits, budget,
+                      inline_draft=False):
     """A second short, read-only check when routing asks a potentially needless question."""
     system = (
         "Sohbet yanıtı denetimi. Son kullanıcı mesajını önceki sohbetle birlikte oku. "
@@ -445,6 +455,7 @@ def _answer_if_enough(sentence, chat_context, *, agents, store, task_id, chain, 
         "veya önceki yanıtta yazan bir bilgiyi söylemekse gerekli metni şimdi yaz. "
         "Önceki asistan gereksiz soru sormuş olabilir; onu tekrarlama. "
         "Kullanıcı ‘başka’ diyorsa önceki önerileri aynen verme, yeni seçenek üret. "
+        "‘Sırada ne var?’ veya ‘Ee?’ denirse tekrar etmek yerine önceki sonuçtan sonraki somut adımı yaz. "
         "Kullanıcının belirttiği adet, üslup ve son düzeltmeye uy. Kullanıcının bir taslağa verdiği yeni tarih ya da bilgi yeni kaynak değildir: eskisini onun söylediğiyle değiştir. "
         "Bir kelimelik isim gerekiyorsa bir satırda seçenekleri yaz, kullanıcıdan isim isteme. "
         "Bir tarih, tutar, kaynak veya dosya içeriği doğrulanmamışsa uydurma; yeniden araç erişimi gerekiyorsa "
@@ -454,11 +465,14 @@ def _answer_if_enough(sentence, chat_context, *, agents, store, task_id, chain, 
         'gidecek cevabın kendisini, ask ise question alanına sorulacak tek soruyu yaz.'
     )
     try:
-        result = complete(local_chain(chain), [
+        # Never send inline correspondence to a provider as part of this extra rewrite. Other
+        # follow-ups use configured models only: no implicit switch to a default laptop model.
+        models = local_chain(chain) if inline_draft else sorted(chain, key=lambda model: not is_local(model))
+        result = complete(models, [
             {"role": "system", "content": system},
             {"role": "user", "content": _conversation_payload(sentence, chat_context)},
         ], store=store, task_id=task_id, agent="secretary", call=call, env=env,
-                           limits=limits, budget=budget)
+                           limits=limits, budget=budget, interactive=True)
     except NoModelAvailable:
         return None
     candidate = parse_plan(result.text, agents)
@@ -503,7 +517,7 @@ def _scene_plan(sentence: str, agents: dict[str, AgentSpec]) -> Plan | None:
 def make_plan(sentence: str, agents: dict[str, AgentSpec], *, store: Store, task_id: str,
               call=None, env=None, chain: list[str] | None = None,
               prompt_template: str | None = None, limits: dict | None = None,
-              budget: float | None = None, chat_context=()) -> Plan:
+              budget: float | None = None, chat_context=(), interactive=False) -> Plan:
     scene = _scene_plan(sentence, agents)
     if scene is not None:
         return scene
@@ -511,7 +525,8 @@ def make_plan(sentence: str, agents: dict[str, AgentSpec], *, store: Store, task
     user = mark_quoted(sentence)
     if chat_context:
         system += ("\n\nBu normal bir sohbet. Son mesajı yakın geçmişle birlikte anla. "
-                   "‘onu’, ‘diğeri’, ‘ee’, ‘başka’, ‘yok’ gibi sözleri önceki işe bağla. "
+                   "‘Onu’, ‘diğeri’, ‘başka’ gibi gönderimleri yakın geçmişten çöz. ‘Ee?’ tek başına bir işi yeniden başlatmaz; "
+                   "en son çıkan sonucu veya gereken somut sonraki adımı söyle. ‘Sırada ne var?’ önceki planı tekrarlamak değil, sıradaki adımı seçmek demektir. "
                    "Konusu farklı, kendi başına anlaşılır yeni bir istek önceki işe bağlanmaz; onu yeni iş olarak planla ve kendi uzmanına gönder. "
                    "Kullanıcı düzeltiyorsa yeni isteği öncekine uygula; baştan anlatmasını isteme. "
                    "Önceki cevapta bilgi varsa yeniden sorma veya uzmanı boşuna çalıştırma. "
@@ -523,7 +538,8 @@ def make_plan(sentence: str, agents: dict[str, AgentSpec], *, store: Store, task
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     try:
         result = complete(chain or DEFAULT_CHAIN, messages, store=store, task_id=task_id,
-                          agent="secretary", call=call, env=env, limits=limits, budget=budget)
+                          agent="secretary", call=call, env=env, limits=limits, budget=budget,
+                          interactive=interactive)
     except NoModelAvailable as exc:
         if not only_empty_nothing_skipped(exc):  # a key/quota skip is the real error: shown, not hidden
             raise
@@ -591,13 +607,13 @@ def _who_did_what(outputs: list[AgentOutput]) -> str:
 def _approval_lines(store: Store, ids: list[int]) -> str:
     if not ids:
         return ""
-    by_id = {row["id"]: row for row in store.approvals()}
-    lines = ["Onayını bekliyor (panelde Onayla / Reddet):"]
+    by_id = {row["id"]: row for row in store.approvals() if approval_allowed(row["action"], row["payload"])}
+    lines = []
     for aid in ids:
         row = by_id.get(aid)
         if row:
             lines.append(f"- #{aid} {ACTION_LABELS.get(row['action'], row['action'])} ({row['agent']})")
-    return "\n".join(lines)
+    return "\n".join(["Onayını bekliyor (panelde Onayla / Reddet):", *lines]) if lines else ""
 
 
 def _video_report(out: AgentOutput) -> tuple[str, bool]:
@@ -628,6 +644,9 @@ def _verified_media(out: AgentOutput) -> tuple[str, bool] | None:
         receipt = out.saved_note
         if receipt:
             return _join(f"Ders notu kaydedildi: {_veri(_ws(receipt))}", out.text), False
+        src = out.sources or {}
+        if src.get("_skip_model") == "1" and src.get("_metin"):
+            return _veri(_ws(src["_metin"])), True
         return "Ders notu kaydedilemedi.", True
     if out.agent == "video-editor":
         return _video_report(out)
@@ -657,8 +676,10 @@ def _combine_with_media(outputs: list[AgentOutput]) -> tuple[str, bool]:
 
 def _verified_lookup(out: AgentOutput, sentence: str) -> str | None:
     src = out.sources or {}
-    if out.agent == "inbox" and src.get("tek_mod_mail") == "1":
+    if out.agent == "inbox" and (src.get("tek_mod_mail") == "1" or src.get("inbox_brief_verified") == "1"):
         return src["_metin"]
+    if out.agent == "subscriptions" and src.get("recorded_price_verified") == "1" and src.get("_metin"):
+        return _veri(src["_metin"])
     q = "".join(ch for ch in unicodedata.normalize("NFKD", _fold_tr(sentence)) if not unicodedata.combining(ch))
     simple = " ".join(q.replace("ı", "i").split())
     if out.agent == "course-librarian" and not (out.errors or out.sorular or out.actions or out.pending_approvals):
@@ -1184,7 +1205,8 @@ def _payloads(store: Store, outputs: list[AgentOutput], task_id: str, pending: l
              if not _is_user_marker(r)
              and (r.get("task_id") == task_id or r["id"] in mine
                   or (not r.get("task_id") and r.get("status") == "pending"))]
-            + [a.get("payload", a) if isinstance(a, dict) else a for o in outputs for a in o.actions])
+            + [a.get("payload", a) if isinstance(a, dict) else a for o in outputs for a in o.actions]
+            + [p for o in outputs for p in getattr(o, "blocked_payloads", ())])
 
 
 _ASCII_TR = str.maketrans("çğöşü", "cgosu")  # after _fold_tr: "türev", "çöz", "göster", "ödev" match ASCII stems
@@ -1381,11 +1403,12 @@ def _calendar_turn_title(chat_context):
     return None
 
 
-def _pending_calendar(store):
+def _pending_calendar(store, title=None):
     for r in reversed(store.approvals()):
         payload = r.get("payload")
-        if r.get("action") == "calendar_write" and _calendar_key(payload) is not None:
-            return payload
+        if (r.get("action") == "calendar_write" and approval_allowed("calendar_write", payload)
+                and (title is None or _same_event(title, payload["summary"]))):
+            return r
     return None
 
 
@@ -1408,15 +1431,19 @@ def _local_calendar(sentence, chat_context, store):
     adds = bool(_LOCAL_ADD.search(topic)) and (clock or not re.search(r"\byaz\w*\b", topic)
                                               or _LOCAL_ADD.search(re.sub(r"\byaz\w*\b", "", topic)))
     # kalan kelimeler başlık adayıdır (tarih/saat/fiil/dolgu çıkarılır); yalnız tarih+saat ise önceki tur aranır
-    own_title = _own_title(sentence)
-    pending = _pending_calendar(store) if _LOCAL_MOVE.search(topic) else None
+    # “yok bunu yarına al” is a correction, not a calendar event named “yok”.
+    corrected = re.sub(r"^\s*(?:yok|hay[ıi]r)\b[\s,!.:;-]*(?=(?:bunu|onu|[şs]unu)\b)", "", sentence,
+                       count=1, flags=re.I)
+    own_title = _own_title(corrected)
+    pending = (_pending_calendar(store, own_title or prev_title)
+               if _LOCAL_MOVE.search(topic) and (own_title or prev_title) else None)
     # taşıma: "onu yarına al" (geriye gönderme ve başka sözcük yok) ya da "mat quizini yarına al" (bekleyen
     # taslağın adı). "yarın marketten bunu al" taşıma değildir: zamirin yanında başka bir ad var.
     move = bool(_LOCAL_MOVE.search(topic) and ((back and not own_title)
-                                               or (pending and own_title and _same_event(own_title, pending["summary"]))))
+                                               or (pending and own_title and _same_event(own_title, pending["payload"]["summary"]))))
     if move:
         today = daily_chat.istanbul_today()
-        payload = pending if pending is not None else _pending_calendar(store)
+        payload = pending["payload"] if pending else None
         if found is None and (payload is None or clock is None):
             return None
         if payload is None:
@@ -1445,7 +1472,7 @@ def _local_calendar(sentence, chat_context, store):
         new_start = datetime.combine(day, start_t)
         new_end = new_start + (end - start)
         end_t = new_end.time() if new_end.date() == day else None  # gece yarısını aşarsa 1 saatlik varsayılan
-        return cc.CalendarChat(store)._draft(day, start_t, payload["summary"], end_t)
+        return cc.CalendarChat(store)._draft(day, start_t, payload["summary"], end_t, replaces=pending["id"])
     if back and not adds and not (prev_title and not own_title):
         return None  # "yarın marketten bunu al": takvim fiili yok, önceki taslağa dokunulmaz
     # tarihli ama saatsiz ekleme cümlesinde ayrıştırıcının kararı geçerlidir ("yarın sunuma slayt ekle" takvim değil);
@@ -1608,7 +1635,8 @@ def _is_user_marker(r: dict) -> bool:
 
 def _earlier_pending(store: Store, pending: list[int]) -> list[int]:
     """Still-pending approvals from earlier turns, only to show them again ("tamam" never approves)."""
-    return [r["id"] for r in store.approvals() if r["id"] not in pending]
+    return [r["id"] for r in store.approvals() if r["id"] not in pending
+            and approval_allowed(r["action"], r["payload"])]
 
 
 def _shown(store: Store, pending: list[int], confirm_turn: bool) -> list[int]:
@@ -1647,9 +1675,10 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     chain = secretary_chain(office)
     task_id = uuid.uuid4().hex[:12]
     limits, budget = office.get("quota") or {}, office.get("budget_usd_month")
+    if from_user and (social := small_talk_answer(sentence)):
+        return _reply(task_id, [], [], "answer", body=social)
 
     pending: list[int] = []
-    markers: dict[str, int] = {}  # action -> marker approval id
     instruction = outside_quotes(sentence)
     draft_only = bool(re.search(r"\b(?:gönderme(?:yin)?|yollama(?:yın)?|sadece taslak|yalnızca taslak)\b",
                                 instruction, re.I))
@@ -1658,6 +1687,15 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     if draft_only:
         blocked_actions.add("send")
     explicit_actions.difference_update(blocked_actions)
+    unsupported = explicit_actions - SUPPORTED_APPROVALS
+    limits_text = {"pay": "Buradan ödeme yapamam.", "cancel_subscription": "Buradan abonelik iptal edemem.",
+                   "delete": "Buradan kayıt silemem."}
+    unsupported_note = " ".join(limits_text[a] for a in sorted(unsupported))
+    if (from_user and unsupported_note and not (explicit_actions & SUPPORTED_APPROVALS)
+            and not re.search(r"\b(?:tercih\w*|özetle\w*|listele\w*|göster\w*|bul)\b", instruction, re.I)
+            and not _is_confirm(_fold_tr(instruction).translate(_ASCII_TR))):
+        return _reply(task_id, [], [], "answer", body=unsupported_note)
+
     topic = _fold_tr(instruction).translate(_ASCII_TR)
     # History starts at the last topic change: an old topic never comes back in a later follow-up.
     chat_context = _since_topic_change(chat_context)
@@ -1679,19 +1717,8 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     ask_clock = "Takvime eklemem için saati yazar mısın: saat kaçta?" if cal and not cal["payload"] else None
     continuing = bool(chat_context and from_user and not explicit_actions and cal is None)
     plan_context = chat_context if (continuing or refers_back) else ()
-    for action in sorted(explicit_actions):
-        aid = _open_approval(store, task_id, "secretary", action, {"istek": sentence},
-                             "Kullanıcının cümlesinde geri alınamaz eylem var" if from_user
-                             else "MCP istemcisinin cümlesinde geri alınamaz eylem var",
-                             "user" if from_user else "mcp")
-        if aid is None:
-            continue
-        markers[action] = aid
-        if aid not in pending:
-            pending.append(aid)
-    # a marker outside the exception is scanned from birth: being covered or decided later must not hide it
-    seen: list = _add_seen([], [r["payload"] for r in store.approvals()
-                                if r["id"] in markers.values() and not _is_user_marker(r)])
+    # External MCP requests still enter the audit, but a keyword is never an actionable draft.
+    seen = _add_seen([], [{"istek": sentence}]) if explicit_actions and not from_user else []
 
     handed = _handoff(sentence, agents, store, task_id, pending, call=call, env=env) if handoff else None
     if handed is not None:
@@ -1705,7 +1732,8 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     if draft_only and not explicit_actions and re.search(r"\btaslak\s*:", instruction, re.I):
         # The user supplied the draft inline. No reason to open their inbox to rewrite it.
         answer = _answer_if_enough(sentence, chat_context, agents=agents, store=store, task_id=task_id,
-                                   chain=chain, call=call, env=env, limits=limits, budget=budget)
+                                   chain=chain, call=call, env=env, limits=limits, budget=budget,
+                                   inline_draft=True)
         if answer:
             return _reply(task_id, [], [], "answer", body=answer.text)
         draft = re.split(r"\btaslak\s*:\s*", sentence, maxsplit=1, flags=re.I)
@@ -1723,10 +1751,11 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     try:
         plan = make_plan(sentence, agents, store=store, task_id=task_id, call=call, env=env,
                          chain=chain, prompt_template=template, limits=limits, budget=budget,
-                         chat_context=plan_context)
-    except NoModelAvailable:
+                         chat_context=plan_context, interactive=from_user)
+    except NoModelAvailable as exc:
         return _reply(task_id, [], _shown(store, pending, confirm_turn), "error",
-                          head=_join(NO_MODEL_USER_TEXT, _approval_lines(store, _shown(store, pending, confirm_turn))))
+                          head=_join(exc.chat_message() if from_user else NO_MODEL_USER_TEXT,
+                                     _approval_lines(store, _shown(store, pending, confirm_turn))))
 
     if continuing:
         repeated = plan.kind == "answer" and _is_repeated_alternative(sentence, plan.text, chat_context)
@@ -1735,7 +1764,7 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
                                             chain=chain, call=call, env=env, limits=limits, budget=budget)
             if replacement and not _is_repeated_alternative(sentence, replacement.text, chat_context):
                 plan = replacement
-                answer_source = None  # the follow-up check is local by design
+                answer_source = None
             elif repeated:
                 plan = Plan("ask", [], False, "Aynı öneriyi tekrar etmek istemiyorum. Bu sefer ne farklı olsun?")
         if plan.kind == "remember" or plan.remember:
@@ -1747,10 +1776,12 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
             answer_source = (_trace_mark(store, task_id), "secretary", chain)
             try:
                 plan = make_plan(sentence, agents, store=store, task_id=task_id, call=call, env=env,
-                                 chain=chain, prompt_template=template, limits=limits, budget=budget)
-            except NoModelAvailable:
+                                 chain=chain, prompt_template=template, limits=limits, budget=budget,
+                                 interactive=from_user)
+            except NoModelAvailable as exc:
                 return _reply(task_id, [], _shown(store, pending, confirm_turn), "error",
-                          head=_join(NO_MODEL_USER_TEXT, _approval_lines(store, _shown(store, pending, confirm_turn))))
+                          head=_join(exc.chat_message() if from_user else NO_MODEL_USER_TEXT,
+                                     _approval_lines(store, _shown(store, pending, confirm_turn))))
 
     if plan.kind == "remember":
         # The stored text is the user's own wording, never the model's paraphrase.
@@ -1770,23 +1801,12 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
 
     if user_adds and plan.kind == "answer":
         # the model answered instead of routing a dated add: the add is not lost, it waits for approval as the
-        # calendar parser's filled draft (summary/start/end), so approving it really writes; an empty keyword
-        # marker is replaced, and the same draft already pending (any agent) is shown instead of a second one
-        marker = markers.pop("calendar_write", None)
-        if marker is not None:
-            store.set_approval_status(marker, "covered")
-            pending.remove(marker)
+        # calendar parser's filled draft (summary/start/end), so approving it really writes; the same draft
+        # already pending (any agent) is shown instead of a second one
         same = _open_approval(store, task_id, "secretary", "calendar_write", cal["payload"],
                               "Kullanıcının cümlesinde tarihli ekleme isteği var", "user")
         if same is not None and same not in pending:
             pending.append(same)
-
-    if ask_clock and plan.kind == "answer" and "calendar_write" in markers:
-        # "12 aralıkta quiz var takvime koy": saat yok, onaylansa da yazılamayacak boş işaret açık kalmaz;
-        # saat sorulur (calendar_chat'in "saat kaçta?" davranışı)
-        marker = markers.pop("calendar_write")
-        store.set_approval_status(marker, "covered")
-        pending.remove(marker)
 
     session_note = _session_note(sentence, agents)
     if plan.kind != "route":
@@ -1796,6 +1816,8 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
             body = _no_false_claim(plan.text, waiting=bool(shown), note=ask_clock)
         if ask_clock and ask_clock not in body:
             body = _join(body, ask_clock)
+        if from_user and unsupported_note:
+            body = _join(unsupported_note, body)
         dropped = _dropped_text(plan.dropped)
         tail = _join("" if dropped in plan.text else dropped, session_note, _approval_lines(store, shown),
                      _local_fallback_note(store, task_id, answer_source) if from_user else "")
@@ -1831,22 +1853,20 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
         step_sources[name] = (_trace_mark(store, task_id), name, spec.chain)
         out = run_agent(spec, task, agent_context, store=store, task_id=task_id, call=call, env=env)
         outputs.append(out)
-        focused_mail = name == "inbox" and out.sources.get("tek_mod_mail") == "1"
+        focused_mail = name == "inbox" and any(out.sources.get(flag) == "1"
+                                                 for flag in ("tek_mod_mail", "inbox_brief_verified"))
         if focused_mail:
             sensitive = True  # selected email text must not be sent to a cloud reviewer/merge model
-        # any status: the user deciding the agent's approval before this read must not leave its marker pending
         by_id = {r["id"]: r for r in store.approvals(None)}
         for aid in list(out.pending_approvals):
-            marker = markers.pop(by_id[aid]["action"], None) if aid in by_id else None
-            if marker is not None:  # the agent's concrete proposal replaces the keyword marker
-                store.set_approval_status(marker, "covered")
-                pending.remove(marker)
             row = by_id.get(aid)
             if not row or row["status"] != "pending":
+                if row:
+                    _add_seen(seen, [row["payload"]])
+                out.pending_approvals.remove(aid)
                 continue
             same = _same_pending(store, row["action"], row.get("payload"), other_than=aid)
-            if same is not None:  # same proposal already pending (any agent): no second approval
-                store.set_approval_status(aid, "covered")
+            if same is not None and store.cover_pending_approval(aid, same):
                 out.pending_approvals[out.pending_approvals.index(aid)] = same
         out.pending_approvals = list(dict.fromkeys(out.pending_approvals))
         pending.extend(a for a in out.pending_approvals if a not in pending)
@@ -1898,6 +1918,8 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     notes: list[str] = []
     merged = _notes_once(_pin_merged(merged, outputs, notes)) if direct is None else merged
     shown = pending + (_earlier_pending(store, pending) if confirm_turn else [])
+    if unsupported_note and from_user:
+        merged = _join(unsupported_note, merged)
     if guard and not any(o.saved_scene or o.saved_note for o in outputs):  # add request, nothing really ran
         merged = _no_false_claim(merged, waiting=bool(shown))
     findings = _quality_findings(agents, outputs, merged, context, merge_failed=merge_failed)

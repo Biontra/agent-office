@@ -51,7 +51,7 @@ def test_gonderdim_iddiasi_de_cikarilir(tmp_path):
     assert "göndermedim" in reply.text, reply.text
 
 
-def test_birlestirme_iddiasi_bekleyen_onay_varken_onay_bekliyora_cevrilir(tmp_path):
+def test_birlestirme_iddiasi_eksik_taslakta_duzeltilir(tmp_path):
     root = make_office(tmp_path, agents=("planner",))
     fake = FakeModels(route(("planner", "fizik quizi için takvim")), agent_text=PLANNER)
     inner = fake.__call__
@@ -62,9 +62,8 @@ def test_birlestirme_iddiasi_bekleyen_onay_varken_onay_bekliyora_cevrilir(tmp_pa
         return inner(model, messages, **kw)
 
     reply = _say(root, "yarına fizik quizi ekle", call)
-    assert reply.pending_approvals
+    assert not reply.pending_approvals and _pending(root) == []
     assert not CLAIM.search(reply.text), reply.text
-    assert "onayını bekliyor" in reply.text and "Onayını bekliyor (panelde" in reply.text, reply.text
 
 
 def test_gercek_cevapta_iddia_yoksa_metne_dokunulmaz(tmp_path):
@@ -90,14 +89,14 @@ def test_plan_answer_donse_de_tarihli_ekleme_onaya_duser(tmp_path):
 
 # --- 3. "tamam" turu ---
 
-def test_tamam_turunda_bekleyen_onay_satiri_gosterilir_ama_onaylanmaz(tmp_path):
+def test_tamam_turunda_bekleyen_onay_satiri_gosterilir_ama_onaylanmaz(tmp_path, bugun):
     root = make_office(tmp_path, agents=("planner",))
-    first = FakeModels(route(("planner", "fizik quizi için takvim")), agent_text=PLANNER)
-    r1 = _say(root, "yarına fizik quizi ekle", first)
+    first = FakeModels(answer("Taslak."))
+    r1 = _say(root, "cuma 15:00 fizik quizi ekle", first)
     assert r1.pending_approvals
     before = {r["id"]: r["status"] for r in Store(root / "memory/office.db").approvals(None)}
     r2 = _say(root, "tamam", FakeModels(answer("Tamam, takvime eklendi.")),
-              context=(("yarına fizik quizi ekle", r1.text),))
+              context=(("cuma 15:00 fizik quizi ekle", r1.text),))
     assert not CLAIM.search(r2.text), r2.text
     assert "Onayını bekliyor (panelde" in r2.text and f"#{r1.pending_approvals[0]}" in r2.text, r2.text
     after = {r["id"]: r["status"] for r in Store(root / "memory/office.db").approvals(None)}
@@ -380,8 +379,6 @@ def test_T3_takvim_sorusu_bos_onay_acmaz(tmp_path, bugun, sentence):
                                                     and r["status"] == "pending"], _rows(root)
 
 
-@pytest.mark.xfail(strict=True, reason="bilinen eksik: ajan yolunda kural 10 testi kırıyor (echo fikstürü eksik "
-                   "takvim taslağı üretiyor); fikstüre dokunma izni yok")
 def test_T3_ajandan_gelen_eksik_takvim_onayi_da_acik_kalmaz(tmp_path, bugun):
     root = make_office(tmp_path, agents=("planner",))
     tools = root / "agents" / "planner" / "tools.py"
@@ -411,12 +408,12 @@ def test_T3_geri_gonderen_soru_baglami_tasir(tmp_path, sentence):
     assert any("Turkcell" in u for k, _, u in fake.log if k == "plan")
 
 
-def test_T3_ayni_gonderme_istegi_ikinci_onay_acmaz(tmp_path):
+def test_T3_yalniz_gonderme_istegi_bos_onay_acmaz(tmp_path):
     root = make_office(tmp_path, agents=("inbox",))
     r1 = _say(root, "Hocaya mazeret maili gönder.", FakeModels(answer("Taslak hazır.")))
     r2 = _say(root, "Hocaya mazeret maili gönder.", FakeModels(answer("Taslak hazır.")))
     send = [r for r in _rows(root) if r["action"] == "send" and r["status"] == "pending"]
-    assert len(send) == 1 and r1.pending_approvals == r2.pending_approvals, _rows(root)
+    assert send == r1.pending_approvals == r2.pending_approvals == [], _rows(root)
 
 
 @pytest.mark.parametrize("sentence", ["olur, ekle", "evet onaylıyorum", "tamam teşekkürler"])

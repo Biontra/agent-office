@@ -19,10 +19,10 @@ from urllib.parse import urlsplit
 from office.agent_runner import run_agent
 from office.config import load_agents, load_office
 from office.calendar_chat import CalendarChat
-from office.chat_continuity import ChatContinuity
-from office.chat_media import ChatMedia, SCENE_POLICY, VIDEO_RESULT, artifact, _run as run_chat_media
+from office.chat_continuity import ChatContinuity, small_talk_answer
+from office.chat_media import ChatMedia, ChatNotes, SCENE_POLICY, VIDEO_RESULT, artifact, _run as run_chat_media
 from office.daily_chat import DailyChat, chat_key
-from office.executors import execute
+from office.executors import approval_allowed, execute
 from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
 from office.secretary import handle
 from office.sorular import azami_of, duz_soru_uyar, son_kapi
@@ -34,6 +34,7 @@ INDEX = Path(__file__).resolve().parent / "index.html"
 def _output_json(out) -> dict:
     """Ajan başına çıktı; sorular burada yer almaz (tek liste yanıtın üst düzeyindeki "sorular")."""
     data = asdict(out)
+    data.pop("blocked_payloads", None)
     data.pop("sources", None)  # raw sources stay inside the office
     for receipt in ("saved_note", "saved_scene"):
         if data.get(receipt) is None:
@@ -143,6 +144,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     continuity = ChatContinuity()
     calendar_chat = CalendarChat(store)
     media = ChatMedia(office_dir, agents_dir, store)
+    notes = ChatNotes(office_dir)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -180,10 +182,17 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
 
     @app.get("/chat/output/{section}/{name}")
     def open_output(request: Request, section: str, name: str):
-        if _host_name(request.headers.get("host", "")) not in LOCAL_HOSTS or not artifact(office_dir, section, name):
+        if _host_name(request.headers.get("host", "")) not in LOCAL_HOSTS:
             raise HTTPException(404, "Çıktı bulunamadı.")
         headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
                    "Referrer-Policy": "no-referrer"}
+        if section == "notes":
+            note = notes.get(name)
+            if note is None:
+                raise HTTPException(404, "Ders notu bulunamadı.")
+            return FileResponse(note, media_type="text/plain", headers=headers)
+        if not artifact(office_dir, section, name):
+            raise HTTPException(404, "Çıktı bulunamadı.")
         if section == "scenes":
             headers["Content-Security-Policy"] = SCENE_POLICY
         return FileResponse(office_dir / "outbox" / section / name,
@@ -205,7 +214,8 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             history = continuity.get(key)
             context = {"chat_context": history} if history else {}
             reply = handler(sentence, office_dir=office_dir, from_user=True, **context)
-            daily.remember(key, reply)
+            if small_talk_answer(sentence) is None:
+                daily.remember(key, reply)
         sensitive = _has_sensitive(reply, office_dir)
         continuity.add(key, sentence, reply, hidden=sensitive or bool(reply.pending_approvals))
         try:  # kayıt hatası kullanıcı cevabını asla bozmaz
@@ -222,6 +232,10 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         }
         links = []
         for output in reply.outputs:
+            if output.agent == "recording-notes" and output.saved_note:
+                note_link = notes.issue(output.saved_note, output.sources.get("ders", ""))
+                if note_link:
+                    links.append(note_link)
             receipt = output.saved_scene
             if receipt and receipt.startswith("outbox/scenes/"):
                 link = artifact(office_dir, "scenes", receipt.removeprefix("outbox/scenes/"))
@@ -235,12 +249,16 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
 
     @app.get("/approvals")
     def approvals(status: str = "pending"):
-        return [{**a, "summary": approval_summary(a)} for a in store.approvals(status)]
+        return [{**a, "summary": approval_summary(a)} for a in store.approvals(status)
+                if status != "pending" or approval_allowed(a["action"], a["payload"])]
 
     @app.post("/approvals/{approval_id}")
     def decide(approval_id: int, body: dict = Body(...)):
+        choice = body.get("approved")
+        if not isinstance(choice, bool):
+            raise HTTPException(422, "Onay kararı doğru veya yanlış olmalı.")
         try:
-            row = store.decide(approval_id, bool(body.get("approved")))
+            row = store.decide(approval_id, choice, validator=approval_allowed)
         except KeyError:
             raise HTTPException(404, "Böyle bir onay yok")
         except ValueError as exc:

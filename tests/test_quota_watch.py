@@ -45,3 +45,11 @@ def test_agent_card_loads():
     spec = load_agents(REPO / "agents")["quota-watch"]
     assert spec.model == "cohere/command-a-plus-05-2026" and spec.fallback == ["gemini/gemini-3.6-flash", "ollama/qwen3:8b"]
     assert spec.triggers == ["event: threshold", "cron: 0 20 * * *"]
+
+
+
+def test_rounded_budget_cannot_appear_full_early(store):
+    store.log_trace("t", "a", "groq/x", 0, 0, 0, 4.99, "ok")
+    crossed = tools.over_threshold(store, {}, 5.0)
+    assert crossed == ["aylık bütçe: 4.99/5.00 $ (%99)"]
+    assert tools.full("\n".join(crossed)) == []

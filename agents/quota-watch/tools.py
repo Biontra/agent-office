@@ -9,6 +9,12 @@ from office.usage import cli_usage, grand_total_line, provider_calls_month, prov
 USAGE_DAYS = 7
 
 
+def _percent(used: float, limit: float) -> int:
+    rounded = round(100 * used / limit)
+    # Never let display rounding label an unfilled quota as full.
+    return min(rounded, 99) if used < limit else max(rounded, 100)
+
+
 def over_threshold(store: Store, limits: dict, budget: float, ratio: float = 0.8,
                    today: date | None = None) -> list[str]:
     day = today or date.today()
@@ -21,10 +27,10 @@ def over_threshold(store: Store, limits: dict, budget: float, ratio: float = 0.8
             limit = cfg.get(key)
             used = calls.get(provider, 0)
             if isinstance(limit, int) and limit > 0 and used / limit >= ratio:
-                out.append(f"{provider}: {used}/{limit} {label} (%{round(used / limit * 100)})")
+                out.append(f"{provider}: {used}/{limit} {label} (%{_percent(used, limit)})")
     cost = store.month_cost()
     if budget and cost / budget >= ratio:
-        out.append(f"aylık bütçe: {cost:.2f}/{budget:.2f} $ (%{round(cost / budget * 100)})")
+        out.append(f"aylık bütçe: {cost:.2f}/{budget:.2f} $ (%{_percent(cost, budget)})")
     return out
 
 
@@ -43,6 +49,16 @@ def gather(task: str, context: dict) -> dict[str, str]:
     budget = context.get("budget")
     budget = float(budget) if isinstance(budget, (int, float)) else 5.0
     calls = provider_calls_today(store, today)
+    sentence = str(context.get("sentence") or task).casefold()
+    sentence = sentence.replace("ı", "i").replace("ç", "c").replace("ö", "o").replace("ü", "u")
+    if not context.get("trigger") and re.search(r"\b(?:claude|codex)\b", sentence) and re.search(
+        r"kota|limit|\bhakkim|\bhaklarim|ne kadar kal|yuzde", sentence
+    ) and not re.search(r"dolarsa|doldugunda|bitince|degistir|artir|azalt", sentence):
+        names = [name for name in ("Claude", "Codex") if re.search(rf"\b{name.lower()}\b", sentence)]
+        return {"_skip_model": "1", "_metin": (
+            f"{' ve '.join(names)} için kalan abonelik kotasını doğrulayamıyorum. "
+            "Buradaki kayıtlar geçmiş kullanımı gösteriyor, kalan hak veya sıfırlanma saatini değil."
+        )}
     usage = cli_usage(date.fromordinal(today.toordinal() - (USAGE_DAYS - 1)), context.get("usage_roots"))
     cli_lines = [f"Dönem: son {USAGE_DAYS} gün"]
     cli_lines += [f"{n}: " + ", ".join(f"{k} {v}" for k, v in vals.items()) for n, vals in usage.items()]
@@ -105,7 +121,7 @@ def summary(sources: dict) -> str:
     if near:
         lines.append("Sınıra yaklaştı: " + "; ".join(near))
     if not esik:
-        lines.append("Kota rahat.")
+        lines.append("Kayıtlı limitlerde eşik aşımı görünmüyor; canlı abonelik kotası doğrulanmadı.")
     for key, label in (("bugun_cagrilar", "Bugün"), ("ay_maliyet", "Aylık maliyet")):
         if sources.get(key):
             lines.append(f"{label}: {sources[key]}")

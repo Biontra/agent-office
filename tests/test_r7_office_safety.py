@@ -227,7 +227,7 @@ def test_merge_fallback_uses_labels(tmp_path):
 
 
 # 6) a preference sentence with "sil" never opens an approval, even when the agent is unknown
-def test_remember_unknown_agent_cancels_sentence_approval(tmp_path):
+def test_remember_unknown_agent_never_opens_keyword_approval(tmp_path):
     office = make_office(tmp_path, agents=("inbox", "b"))
     store = Store(office / "memory" / "office.db")
     old = store.add_approval("eski", "b", "mail_delete", {}, "eski onay", "user")
@@ -236,4 +236,4 @@ def test_remember_unknown_agent_cancels_sentence_approval(tmp_path):
     assert "Onayını bekliyor" not in reply.text and "hangi uzman" in reply.text
     assert reply.pending_approvals == []
     assert [a["id"] for a in store.approvals()] == [old]  # the earlier approval is untouched
-    assert [a["id"] for a in store.approvals("cancelled")] != []
+    assert [a["id"] for a in store.approvals(None)] == [old]

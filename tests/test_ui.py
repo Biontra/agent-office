@@ -54,20 +54,20 @@ def test_approve_send_writes_outbox_not_network(tmp_path, monkeypatch):
     assert c.get("/approvals").json() == []
 
 
-def test_approve_executes_and_returns_result(tmp_path):
+def test_legacy_unsupported_row_is_hidden_and_refused(tmp_path):
     office = make_office(tmp_path)
     store = Store(office / "memory" / "office.db")
     aid = store.add_approval("t", "a", "cancel_subscription", {"x": 1}, "r", "user")
     c = client_for(office, lambda s, **k: None)
-    body = c.post(f"/approvals/{aid}", json={"approved": True}).json()
-    assert body["status"] == "approved" and body["result"] == "uygulanmadı: ofis bu eylemi yapmaz"
-    written = json.loads((office / "outbox" / f"{aid}.json").read_text())
-    assert written["action"] == "cancel_subscription"
+    assert c.get("/approvals").json() == []
+    assert c.post(f"/approvals/{aid}", json={"approved": True}).status_code == 409
+    assert not (office / "outbox").exists()
 
 
 def test_reject_writes_nothing(tmp_path):
     office = make_office(tmp_path)
-    aid = Store(office / "memory" / "office.db").add_approval("t", "a", "delete", {}, "r", "user")
+    aid = Store(office / "memory" / "office.db").add_approval("t", "a", "send",
+        {"to": "test@example.test", "subject": "deneme", "body": "selam"}, "r", "user")
     c = client_for(office, lambda s, **k: None)
     assert c.post(f"/approvals/{aid}", json={"approved": False}).json()["status"] == "rejected"
     assert not (office / "outbox").exists()
@@ -157,15 +157,17 @@ def test_pending_approvals_carry_what_and_to_whom(tmp_path):
     store.add_approval("t", "planner", "calendar_write",
                        {"summary": "FENS111 çalış", "start": "2026-12-10T10:00:00", "end": "2026-12-10T11:30:00"},
                        "blok", "agent")
-    store.add_approval("t", "video-editor", "video_cut", {"input": "/v/ders.mp4", "cuts": [[1, 2], [5, 9]]},
+    video = tmp_path / "ders.mp4"
+    video.touch()
+    store.add_approval("t", "video-editor", "video_cut", {"input": str(video), "cuts": [[1, 2], [5, 9]]},
                        "kesim", "agent")
     store.add_approval("t", "secretary", "send", {"istek": "Remzi'ye mail gönder"}, "işaret", "user")
     rows = client_for(office, lambda s, **k: None).get("/approvals").json()
     summaries = [r["summary"] for r in rows]
     assert "mentor@nexa.org" in summaries[0] and "Teslim" in summaries[0] and "Merhaba hoca" in summaries[0]
     assert "FENS111 çalış" in summaries[1] and "10:00" in summaries[1] and "11:30" in summaries[1]
-    assert "/v/ders.mp4" in summaries[2] and "2 kesim" in summaries[2]
-    assert "Remzi'ye mail gönder" in summaries[3]
+    assert "ders.mp4" in summaries[2] and "2 kesim" in summaries[2]
+    assert len(summaries) == 3
 
 
 def test_index_shows_summary_and_result():

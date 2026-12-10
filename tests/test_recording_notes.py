@@ -177,3 +177,16 @@ def test_has_content_gercek_not_icerik_sayilir(mod):
     assert mod.has_content("**Ana konular**\n- **Momentum** korunur", src)
     assert mod.has_content("**Momentum korunumu kapalı sistemde geçerlidir.**", src)
     assert mod.has_content("Momentum korunur", src)
+
+
+
+def test_latest_course_request_does_not_pick_unrelated_newer_file(mod, tmp_path):
+    old = tmp_path / "fizik-hafta1.wav"
+    new = tmp_path / "kimya-hafta2.wav"
+    old.touch()
+    new.touch()
+    import os
+    os.utime(old, (1, 1))
+    os.utime(new, (2, 2))
+    assert mod._choose(tmp_path, "En son fizik kaydını özetle") == (old, "")
+    assert mod._choose(tmp_path, "En son matematik kaydını özetle")[0] is None

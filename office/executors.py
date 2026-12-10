@@ -1,11 +1,13 @@
 """Apply an approved action locally. The office never sends mail, deletes, pays or cancels."""
 
 import json
+import math
 import os
 import re
 import subprocess
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import getaddresses
 from pathlib import Path
 
 from office.calendar_ics import add_event, calendar_path
@@ -14,6 +16,41 @@ from office.heavy import HEAVY_LOCK
 NOT_APPLIED_BAD_INFO = "uygulanmadı: eksik bilgi"
 NOT_APPLIED_CALENDAR = "uygulanmadı: takvim yazılamadı"
 NOT_APPLIED_REFUSED = "uygulanmadı: ofis bu eylemi yapmaz"
+
+
+SUPPORTED_APPROVALS = frozenset({"calendar_write", "send", "video_cut"})
+
+
+def approval_allowed(action: str, payload) -> bool:
+    """Only complete drafts for operations implemented by the approval executor."""
+    if action not in SUPPORTED_APPROVALS or not isinstance(payload, dict):
+        return False
+    fields = {"calendar_write": ("summary", "start", "end"), "send": ("to", "subject", "body"),
+              "video_cut": ("input",)}[action]
+    if not all(isinstance(payload.get(key), str) and payload[key].strip() for key in fields):
+        return False
+    if action == "calendar_write":
+        if any(not re.match(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}", payload[key]) for key in ("start", "end")):
+            return False
+        try:
+            return datetime.fromisoformat(payload["start"]) < datetime.fromisoformat(payload["end"])
+        except (ValueError, TypeError):
+            return False
+    if action == "send":
+        if any(ch in payload[key] for key in ("to", "subject") for ch in "\r\n"):
+            return False
+        recipients = getaddresses([payload["to"]])
+        return bool(recipients) and all(re.fullmatch(r"[^@\s]+@[^@\s]+", addr) for _, addr in recipients)
+    cuts = payload.get("cuts")
+    if (not isinstance(cuts, (list, tuple)) or not cuts
+            or any(not isinstance(pair, (list, tuple)) or len(pair) != 2 for pair in cuts)):
+        return False
+    try:
+        return Path(payload["input"]).is_file() and all(
+            math.isfinite(float(start)) and math.isfinite(float(end)) and 0 <= float(start) < float(end)
+            for start, end in cuts)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return False
 
 
 def _calendar_write(payload: dict, office_dir: Path, env) -> str:
@@ -105,6 +142,8 @@ def _video_cut(payload: dict, office_dir: Path, env, run) -> str:
 def execute(approval: dict, office_dir: Path, env=os.environ, run=subprocess.run) -> str:
     office_dir = Path(office_dir)
     action = approval.get("action")
+    if action in SUPPORTED_APPROVALS and not approval_allowed(action, approval.get("payload")):
+        return NOT_APPLIED_BAD_INFO
     if action == "calendar_write":
         return _calendar_write(approval.get("payload") or {}, office_dir, env)
     if action == "send":

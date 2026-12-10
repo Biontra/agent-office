@@ -5,6 +5,7 @@ import importlib.util
 import os
 import re
 import subprocess
+import unicodedata
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -76,33 +77,86 @@ def _courses() -> dict[str, str]:
     return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
 
 
-def _pick(folder: Path, task: str) -> Path | None:
-    files = sorted((p for p in folder.iterdir() if p.is_file() and p.suffix.lower() in EXTENSIONS),
-                   key=lambda p: p.stat().st_mtime, reverse=True)
-    low = task.lower()
-    for p in files:
-        if p.name.lower() in low:
-            return p
-    return files[0] if files else None
+def _fold(s: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", s.casefold()) if not unicodedata.combining(c)).replace("ı", "i")
+
+
+def _blocked(message: str, **sources) -> dict[str, str]:
+    return {"_skip_model": "1", "_metin": message, **sources}
+
+
+def _choose(folder: Path, task: str) -> tuple[Path | None, str]:
+    files = [p for p in folder.iterdir() if not p.is_symlink() and p.is_file() and p.suffix.lower() in EXTENSIONS]
+    query = _fold(task)
+    suffixes = "|".join(re.escape(ext[1:]) for ext in sorted(EXTENSIONS))
+    named = re.findall(rf"(?<![\w.])[\w.-]+\.(?:{suffixes})(?![\w]|\.\w)", query)
+    if named:
+        # Require every filename token to resolve; never read another file when a named one is missing.
+        matches = [p for p in files if re.search(rf"(?<![\w./-]){re.escape(_fold(p.name))}(?![\w-]|\.\w)", query)]
+        tails = {re.findall(rf"[\w.-]+\.(?:{suffixes})(?![\w.])", _fold(p.name))[-1] for p in matches}
+        if set(named) - tails:
+            return None, "İstediğin kayıt dosyasını bulamadım. Yalnızca bağlı kayıtlar arasından arayabiliyorum."
+        if len(matches) == 1 and len(named) == 1:
+            return matches[0], ""
+        return None, "Hangi kaydı özetleyeyim? Tek bir dosya adı yazar mısın?"
+    if not files:
+        return None, "Özetleyebileceğim bir kayıt bulamadım."
+    latest = bool(re.search(r"\b(?:en son|son (?:yukledigim|kayit|ders|fizik|matematik|tarih)|en yeni|en guncel)", query))
+    # Resolve course codes, week numbers or a filename mentioned without an extension before the generic case.
+    identifiers = re.findall(r"\b(?:[a-z]{2,}[ _-]?\d{2,}|hafta[ _-]?\d+)\b", query)
+    subject = re.search(r"\b(fizik|matematik|tarih|edebiyat|geometri|kimya|biyoloji|ingilizce)\w*\b", query)
+    if subject:
+        identifiers.append(subject[1])
+    if identifiers:
+        courses = _courses()
+        candidates = []
+        for path in files:
+            code = match_course(path.stem, courses)
+            searchable = _norm(_fold(f"{path.stem} {courses.get(code, '')}"))
+            if all(_norm(identifier) in searchable for identifier in identifiers):
+                candidates.append(path)
+        if not candidates:
+            return None, "İstediğin derse veya haftaya ait kaydı bulamadım."
+        files = candidates
+    if len(files) == 1:
+        return files[0], ""
+    if latest:
+        return max(files, key=lambda p: (p.stat().st_mtime_ns, p.name)), ""
+    return None, "Birden fazla kayıt var. Hangisini özetleyeyim? Dosya adını yazar mısın?"
 
 
 def gather(task: str, context: dict) -> dict[str, str]:
-    folder = os.environ.get("RECORDINGS_DIR")
+    env = context.get("env") if context.get("env") is not None else os.environ
+    folder = env.get("RECORDINGS_DIR")
     if not folder or not Path(folder).is_dir():
-        return {"kayit": "okunamadı: RECORDINGS_DIR tanımlı değil ya da klasör yok"}
-    target = _pick(Path(folder), task)
+        return _blocked("Şu anda erişebildiğim bir ders kaydı yok.")
+    original = str(context.get("sentence") or "")
+    try:
+        if context.get("trigger") and context.get("new_files"):
+            new = [Path(p) for p in context["new_files"]]
+            valid = [p for p in new if p.parent.resolve() == Path(folder).resolve()
+                     and not p.is_symlink() and p.is_file() and p.suffix.lower() in EXTENSIONS]
+            target = valid[0] if len(valid) == 1 else None
+            problem = "Hangi yeni kaydın özetleneceğini doğrulayamadım."
+        else:
+            target, problem = _choose(Path(folder), original or task)
+    except OSError:
+        return _blocked("Bağlı kayıtları okuyamadım.")
     if target is None:
-        return {"kayit": "kayıt yok"}
+        return _blocked(problem)
     office = Path(context.get("office_dir") or REPO_ROOT)
     out = {"kayit": target.name, "ders": match_course(target.name, _courses()) or NO_COURSE}
     try:
         text = transcribe(target, cache_dir=office / "memory" / "transcripts",
                           run=context.get("run") or subprocess.run,
-                          model=os.environ.get("WHISPER_MODEL") or "small",
-                          whisper_bin=os.environ.get("WHISPER_BIN") or "whisper")
+                          model=env.get("WHISPER_MODEL") or "small",
+                          whisper_bin=env.get("WHISPER_BIN") or "whisper")
     except Exception as exc:
-        out["metin"] = f"okunamadı: {exc}"
-        return out
+        return _blocked(f"{target.name} dosyasındaki sesi yazıya çeviremedim. Ders notu oluşturulmadı.",
+                        **out, metin=f"okunamadı: {exc}")
+    if not text.strip():
+        return _blocked(f"{target.name} dosyasından okunabilir konuşma çıkaramadım. Ders notu oluşturulmadı.",
+                        **out, metin="okunamadı: döküm boş")
     if len(text) > MAX_CHARS:
         text = text[:MAX_CHARS] + f"[kesildi: {len(text) - MAX_CHARS} karakter]"
     out["metin"] = text

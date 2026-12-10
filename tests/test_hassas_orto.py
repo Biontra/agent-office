@@ -178,8 +178,8 @@ def test_approval_result_of_sensitive_agent_flagged(tmp_path):
     from office.store import Store
     office = make_office(tmp_path, agents=("a", "s"), sensitive=("s",))
     store = Store(office / "memory" / "office.db")
-    sid = store.add_approval("t", "s", "cancel_subscription", {"x": 1}, "r", "user")
-    aid = store.add_approval("t", "a", "cancel_subscription", {"x": 2}, "r", "user")
+    sid = store.add_approval("t", "s", "send", {"to": "test@example.test", "subject": "Test", "body": "Örnek"}, "r", "user")
+    aid = store.add_approval("t", "a", "send", {"to": "test@example.test", "subject": "Test", "body": "Örnek"}, "r", "user")
     c = _client(office)
     assert c.post(f"/approvals/{sid}", json={"approved": True}).json()["sensitive"] is True
     assert "sensitive" not in c.post(f"/approvals/{aid}", json={"approved": True}).json()
@@ -189,7 +189,7 @@ def test_approval_result_of_unknown_agent_flagged(tmp_path):
     from office.store import Store
     office = make_office(tmp_path, agents=("a", "s"), sensitive=("s",))
     store = Store(office / "memory" / "office.db")
-    aid = store.add_approval("t", "silinmis", "cancel_subscription", {"x": 1}, "r", "user")
+    aid = store.add_approval("t", "silinmis", "send", {"to": "test@example.test", "subject": "Test", "body": "Örnek"}, "r", "user")
     assert _client(office).post(f"/approvals/{aid}", json={"approved": True}).json()["sensitive"] is True
 
 
@@ -197,7 +197,7 @@ def test_approval_result_flagged_when_agents_cannot_load(tmp_path, monkeypatch):
     from office.store import Store
     office = make_office(tmp_path, agents=("a", "s"), sensitive=("s",))
     store = Store(office / "memory" / "office.db")
-    aid = store.add_approval("t", "a", "cancel_subscription", {"x": 1}, "r", "user")
+    aid = store.add_approval("t", "a", "send", {"to": "test@example.test", "subject": "Test", "body": "Örnek"}, "r", "user")
     c = _client(office)
 
     def boom(*a, **k):

@@ -41,7 +41,10 @@ class SpacedTotalModels(DemoModels):
 def test_1_merge_model_spaced_total_kept_verbatim_and_code_total_in_block(office, tmp_path, monkeypatch):  # noqa: F811
     _claude_log(tmp_path / "claude", {"input_tokens": 2151223000, "output_tokens": 295})
     monkeypatch.setattr("office.usage.DEFAULT_ROOTS", {"claude": tmp_path / "claude", "codex": tmp_path / "yok"})
-    reply = handle("kota durumu ne", office_dir=office, call=SpacedTotalModels(route("quota-watch")), env=ENV)
+    # A historical usage question exercises the pinned merge. Broad remaining-quota queries
+    # are answered from structured code rows instead, with no model-authored total.
+    reply = handle("Son 7 gündeki Claude kullanımının token toplamını göster",
+                   office_dir=office, call=SpacedTotalModels(route("quota-watch")), env=ENV)
     text = reply.text
     # Parça A mimarisi: modelin satırı silinmez/yeniden biçimlenmez; kodun değeri ayrı blokta durur
     assert "Genel toplam: 2\u202f151\u202f223\u202f295 token." in text  # modelin yazdığı aynen (dar boşluk)

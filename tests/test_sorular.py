@@ -291,6 +291,8 @@ def test_k1_handle_ve_task(tmp_path, bozuk, ad, plan, caplog):
 @pytest.mark.parametrize("bozuk", [False, True], ids=["temiz", "bozuk_klasor"])
 @pytest.mark.parametrize("ad", SENARYO)
 def test_k1_tetik(tmp_path, monkeypatch, bozuk, ad):
+    # The trigger uses process env, unlike handle(env=ENV). Keep this stub isolated.
+    monkeypatch.setenv("GROQ_API_KEY", "synthetic-trigger-key")
     office = _office(tmp_path, bozuk)
     metin, farkli = SENARYO[ad]
     gercek = ui_app.run_agent

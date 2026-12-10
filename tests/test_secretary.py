@@ -138,20 +138,19 @@ def test_sensitivity_propagates_through_local_reader(tmp_path):
     assert "GIZLI-B" in user_c
 
 
-def test_delete_requires_approval(tmp_path):
+def test_unsupported_delete_opens_no_approval(tmp_path):
     office = make_office(tmp_path)
     fake = FakeModels(route(("a", "mailleri sil")), agent_text="ACTION: delete")
-    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV)
-    assert len(reply.pending_approvals) >= 1
-    assert all(o.actions == [] for o in reply.outputs)
-    assert "Onayını bekliyor" in reply.text
+    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV, from_user=True)
+    assert reply.pending_approvals == [] and all(o.actions == [] for o in reply.outputs)
+    assert "silemem" in reply.text
 
 
-def test_delete_requires_approval_even_if_plan_answers(tmp_path):
+def test_unsupported_delete_cannot_claim_success(tmp_path):
     office = make_office(tmp_path)
     fake = FakeModels({"kind": "answer", "answer": "Sildim."})
-    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV)
-    assert len(reply.pending_approvals) == 1 and "Onayını bekliyor" in reply.text
+    reply = handle("bütün mailleri sil", office_dir=office, call=fake, env=ENV, from_user=True)
+    assert reply.pending_approvals == [] and "Sildim" not in reply.text
 
 
 def test_reply_lists_who_did_what(tmp_path):
@@ -308,8 +307,11 @@ def test_remember_without_text_asks(tmp_path):
     assert plan.kind == "ask"
 
 
-def test_marker_covered_by_agent_proposal(tmp_path):
+def test_agent_calendar_draft_has_no_marker(tmp_path):
     office = make_office(tmp_path)
+    (office / "agents/a/tools.py").write_text(
+        "def actions(*args): return [{'action': 'calendar_write', 'payload': "
+        "{'summary': 'Quiz', 'start': '2026-12-11T10:00:00', 'end': '2026-12-11T11:00:00'}}]")
     fake = FakeModels(route(("a", "takvime koy")), agent_text="ACTION: calendar_write")
     reply = handle("yarın 10'a takvime koy", office_dir=office, call=fake, env=ENV)
     store = Store(office / "memory" / "office.db")
@@ -320,17 +322,18 @@ def test_marker_covered_by_agent_proposal(tmp_path):
     assert store.approvals("covered") == [] and len(store.approvals(None)) == 1
 
 
-def test_send_marker_covered_by_agent_proposal(tmp_path):
-    # işaretin ajan önerisiyle örtülmesi mekanizması, takvim dışı türde aynen sürer
+def test_agent_send_draft_has_no_marker(tmp_path):
     office = make_office(tmp_path)
+    (office / "agents/a/tools.py").write_text(
+        "def actions(*args): return [{'action': 'send', 'payload': "
+        "{'to': 'test@example.test', 'subject': 'Deneme', 'body': 'Merhaba'}}]")
     fake = FakeModels(route(("a", "maili gönder")), agent_text="ACTION: send")
     reply = handle("hocaya maili gönder", office_dir=office, call=fake, env=ENV)
     store = Store(office / "memory" / "office.db")
     rows = store.approvals()
     assert [r["agent"] for r in rows] == ["a"]
     assert reply.pending_approvals == [rows[0]["id"]]
-    covered = store.approvals("covered")
-    assert len(covered) == 1 and covered[0]["agent"] == "secretary" and covered[0]["action"] == "send"
+    assert store.approvals(None) == rows
 
 
 def test_instruction_inside_pasted_mail_creates_no_approval(tmp_path):

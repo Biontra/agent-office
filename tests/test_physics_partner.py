@@ -264,7 +264,7 @@ def test_proactive_bad_output_falls_back_to_fixed_question(mod, store, tmp_path,
         assert out.text == mod.FIXED_QUESTION
 
 
-def test_handoff_no_model_keeps_pending_approvals(office):
+def test_handoff_no_model_cannot_create_an_unsupported_delete_approval(office):
     def down(model, messages, **kw):
         if "sekreterisin" in messages[0]["content"]:
             raise AssertionError("plan must not run")
@@ -273,7 +273,8 @@ def test_handoff_no_model_keeps_pending_approvals(office):
     reply = handle("/fizik dosyayı sil, nasıl biliyoruz", office_dir=office, call=down, env=ENV)
     from office.models import NO_MODEL_USER_TEXT
     assert reply.text.startswith(NO_MODEL_USER_TEXT) and "Hiçbir modele ulaşamadım" not in reply.text
-    assert reply.pending_approvals and "Onayını bekliyor" in reply.text
+    assert not reply.pending_approvals and "Onayını bekliyor" not in reply.text
+    assert not Store(office / "memory" / "office.db").approvals()
 
 
 def test_non_user_callers_skip_handoff(office):

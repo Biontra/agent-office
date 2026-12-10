@@ -123,7 +123,8 @@ def test_good_scene_saved_under_outbox(spec, tmp_path, store):
                f"Dönen küp, dönme hareketini tek bir nesne üzerinde gösterir. Küp y ekseninde zamanla döner.\n```js\n{GOOD_JS}\n```")
     assert out.errors == []
     files = list((tmp_path / "outbox" / "scenes").glob("*.html"))
-    assert len(files) == 1 and str(files[0]) in out.text
+    assert len(files) == 1 and files[0].name in out.text
+    assert str(tmp_path) not in out.text and out.saved_scene == f"outbox/scenes/{files[0].name}"
     assert "function buildScene" in files[0].read_text()
 
 
@@ -477,3 +478,10 @@ def test_invisible_label_does_not_count(mod, prop):
 def test_slightly_visible_opacity_still_counts(mod):
     assert mod.check_scene_js(GOOD_JS.replace("new THREE.MeshNormalMaterial()",
                                               "new THREE.MeshNormalMaterial({ opacity: 0.3, transparent: true })")) == []
+
+
+
+def test_builtin_cross_product_does_not_replace_user_coordinates(mod):
+    assert mod._cross_example_for("20 saniyelik vektör çarpımı 3B")
+    assert not mod._cross_example_for("vektör çarpımı: 2 0 0 ile 0 3 0")
+    assert not mod._cross_example_for("verdiğim iki vektörün vektörel çarpımını 3D çiz")

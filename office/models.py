@@ -4,7 +4,7 @@ import logging
 import os
 import re
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from urllib.parse import unquote
 
@@ -39,12 +39,15 @@ class ModelResult:
 
 class NoModelAvailable(RuntimeError):
     def __init__(self, tried: list[str], no_key: list[str] | None = None, quota: list[str] | None = None,
-                 errors: list[str] | None = None, empty: list[str] | None = None):
+                 errors: list[str] | None = None, empty: list[str] | None = None, *,
+                 rate_limited: set[str] | None = None, budget_hit: bool = False):
         self.tried = list(tried)
         self.empty = list(empty or [])  # models that answered, but with empty text (also listed in errors)
         self.no_key = list(no_key or [])
         self.quota = list(quota or [])
         self.errors = list(errors or [])
+        self.rate_limited = frozenset(rate_limited or ())
+        self.budget_hit = budget_hit
         parts = []
         if self.no_key:
             parts.append("atlandı (anahtar yok): " + ", ".join(self.no_key))
@@ -54,6 +57,17 @@ class NoModelAvailable(RuntimeError):
             parts.append("hata: " + ", ".join(self.errors))
         super().__init__("Hiçbir modele ulaşamadım: " + ("; ".join(parts) if parts else ", ".join(self.tried)))
         log.warning("%s", self)  # teknik ayrıntı loga; kullanıcıya NO_MODEL_USER_TEXT gider (user_text)
+
+    def chat_message(self) -> str:
+        if self.budget_hit:
+            return "Model harcama sınırına ulaşıldı. Bu isteği şu an işleyemiyorum."
+        if self.rate_limited or self.quota:
+            return "Model kullanım sınırına takıldım. Biraz sonra tekrar dene."
+        if self.no_key and not self.errors:
+            return "Bu sohbet için bağlı bir model yok. Model bağlantısı kurulunca tekrar dene."
+        if self.no_key and all(is_local(name) for name in self.errors):
+            return "Çevrimiçi model bağlantısı eksik, cihazdaki modelden de yanıt alamadım."
+        return "Modelden yanıt alamadım. Bu isteği tamamlayamadım; biraz sonra tekrar dene."
 
 
 # Kullanıcıya giden sade metin. İstisnanın str()'i teknik kalır (loglar, izler, iç kararlar onu okur).
@@ -224,13 +238,31 @@ def _error_detail(exc: Exception, limit: int = 200) -> str:
     message = re.sub(r"(?:sk-|gsk_|AIza)[A-Za-z0-9_./+=-]*", "***", message)
     return f"{type(exc).__name__}: {message}"[:limit]
 
+def _is_rate_limited(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    if status is None:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+    return str(status) == "429" or isinstance(exc, litellm.RateLimitError)
+
+
+@contextmanager
+def _local_call_lock(interactive: bool):
+    if not HEAVY_LOCK.acquire(blocking=not interactive):
+        raise RuntimeError("Local model busy")
+    try:
+        yield
+    finally:
+        HEAVY_LOCK.release()
+
 
 def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: str, agent: str,
-             call=None, env=None, limits: dict | None = None, budget: float | None = None) -> ModelResult:
+             call=None, env=None, limits: dict | None = None, budget: float | None = None,
+             interactive: bool = False) -> ModelResult:
     call = call or litellm.completion
     env = os.environ if env is None else env
     candidates = list(chain)
-    if store.month_cost() >= (budget if budget is not None else _budget(env)):
+    budget_hit = store.month_cost() >= (budget if budget is not None else _budget(env))
+    if budget_hit:
         candidates = [m for m in candidates if is_local(m)]
     today_calls = provider_calls_today(store) if limits else {}
     month_calls = provider_calls_month(store) if limits else {}
@@ -238,8 +270,13 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
     skipped_quota: list[str] = []
     errors: list[str] = []
     empty: list[str] = []
+    rate_limited: set[str] = set()
     attempted = False
     for model in candidates:
+        provider = provider_of(model)
+        if provider in rate_limited:
+            skipped_quota.append(model)
+            continue
         if not provider_has_key(model, env):
             no_key.append(model)
             continue
@@ -249,12 +286,19 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
         attempted = True
         start = time.monotonic()
         try:
-            with HEAVY_LOCK if is_local(model) else nullcontext():  # local model and Whisper never overlap
-                resp = call(model=model, messages=messages, timeout=CALL_TIMEOUT_S, **_call_kwargs(model, env))
+            local = is_local(model)
+            kw = _call_kwargs(model, env)
+            timeout = (12 if not local or not is_local(chain[0]) else 45) if interactive else CALL_TIMEOUT_S
+            if interactive:
+                kw["num_retries"] = 0
+            with _local_call_lock(interactive) if local else nullcontext():
+                resp = call(model=model, messages=messages, timeout=timeout, **kw)
             text, tin, tout = _parse(resp, model)
         except Exception as exc:
             store.log_trace(task_id, agent, model, 0, 0, time.monotonic() - start, 0.0, "error")
             log.warning("model call failed: %s -> %s", model, _error_detail(exc))
+            if not is_local(model) and _is_rate_limited(exc):
+                rate_limited.add(provider)
             errors.append(model)
             continue
         seconds = time.monotonic() - start
@@ -269,4 +313,5 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
         return ModelResult(text, model, tin, tout, seconds, cost)
     if not attempted:
         store.log_trace(task_id, agent, ",".join(chain), 0, 0, 0.0, 0.0, "error")
-    raise NoModelAvailable(chain, no_key, skipped_quota, errors, empty)
+    raise NoModelAvailable(chain, no_key, skipped_quota, errors, empty,
+                           rate_limited=rate_limited, budget_hit=budget_hit and len(candidates) < len(chain))

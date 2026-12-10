@@ -186,9 +186,9 @@ def test_mcp_tool_hides_text_when_folder_broke_after_run(tmp_path):
     assert "GIZLI METIN" not in res and SENSITIVE_REPLY[:20] in res
 
 
-# 5) remember with an empty answer: the sentence's keyword approvals are cancelled too
+# 5) remember with an empty answer never opens a keyword approval
 @pytest.mark.parametrize("answer", ["", "   ", None])
-def test_remember_empty_answer_cancels_sentence_approval(tmp_path, answer):
+def test_remember_empty_answer_never_opens_keyword_approval(tmp_path, answer):
     office = make_office(tmp_path, agents=("inbox", "b"))
     store = Store(office / "memory" / "office.db")
     old = store.add_approval("eski", "b", "mail_delete", {}, "eski onay", "user")
@@ -197,7 +197,7 @@ def test_remember_empty_answer_cancels_sentence_approval(tmp_path, answer):
     assert reply.pending_approvals == []
     assert "Onayını bekliyor" not in reply.text
     assert [a["id"] for a in store.approvals()] == [old]
-    assert store.approvals("cancelled") != []
+    assert [a["id"] for a in store.approvals(None)] == [old]
 
 
 def test_valid_real_agents_still_load():

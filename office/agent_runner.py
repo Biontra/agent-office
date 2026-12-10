@@ -7,20 +7,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from office.config import AgentSpec, step_labels
+from office.executors import approval_allowed
 from office.guard import requires_approval, wrap_untrusted
 from office.models import NoModelAvailable, complete, is_local, only_empty, only_empty_nothing_skipped
 from office.skills import load_skills, skills_for
 from office.sorular import soru_satirlari
 from office.store import Store
-
-
-def approval_allowed(action: str, payload) -> bool:
-    """Tek kural (secretary.py çağırır; ajan yolunda henüz uygulanmıyor, bkz. test_ekleme_yalani xfail): calendar_write yalnız dolu taslakla (summary, start, end
-    dolu metin) onaya gider; {"istek": ...} gibi eksik taslak onaylansa da yazılamaz, hiçbir yoldan açılmaz."""
-    if action != "calendar_write":
-        return True
-    return isinstance(payload, dict) and all(isinstance(payload.get(k), str) and payload[k].strip()
-                                             for k in ("summary", "start", "end"))
 
 
 SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
@@ -48,6 +40,7 @@ class AgentOutput:
     text: str
     actions: list[dict] = field(default_factory=list)
     pending_approvals: list[int] = field(default_factory=list)
+    blocked_payloads: list[dict] = field(default_factory=list)  # Internal audit input only; never actionable.
     errors: list[str] = field(default_factory=list)
     sources: dict[str, str] = field(default_factory=dict)
     skills_used: list[str] = field(default_factory=list)
@@ -220,6 +213,9 @@ def run_agent(spec: AgentSpec, task: str, context: dict, *, store: Store, task_i
             continue
         payload = item.get("payload", {})
         if requires_approval(action, source) or action in spec.needs_approval:
+            if not approval_allowed(action, payload):
+                out.blocked_payloads.append(payload)
+                continue
             existing = store.pending_duplicate(spec.name, action, payload)  # same draft, same ask: once
             out.pending_approvals.append(existing if existing is not None else
                                          store.add_approval(task_id, spec.name, action, payload,
