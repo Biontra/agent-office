@@ -40,11 +40,12 @@ successfully; a peer installation on a separate computer remains unverified.
   in the software regression suite. This is not the secretary benchmark.
 - [The candidate input set](SENTETIK-TEST-SETI.md) contains 300 synthetic
   prompts and 31 spares. [EVAL.md](EVAL.md) describes an older specialist
-  evaluation. The 300-task dataset and the secretary-model comparison are
-  separate deliverables; the dataset is not evidence of any completed model run.
+  evaluation. Task 05 calls for a 300+ task set and comparing the secretary on
+  the same tasks and settings across at least three models: free, low-cost
+  and local. The input dataset is not evidence of any completed run.
 - Record and verify separately before claiming completion: the author's 40
   prompts, manual review of the required synthetic prompts, measured secretary comparison
-  across three models including the Week 5 fine-tuned model, a
+  across three models and the Week 5 fine-tuned model comparison in Task 04, a
   peer clean installation (include actual MCP connections versus fallback),
   the demo video, and the submission receipt.
 - The public GIF uses stubs. The private Google authorization check proved
