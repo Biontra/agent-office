@@ -26,11 +26,45 @@ from office.daily_chat import DailyChat, chat_key, _fold
 from office.executors import approval_allowed, execute
 from office.google_readonly import GoogleReadOnly
 from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
-from office.secretary import handle
+from office.secretary import OfficeReply, handle
 from office.sorular import azami_of, duz_soru_uyar, son_kapi
 from office.store import Store
 
 INDEX = Path(__file__).resolve().parent / "index.html"
+
+
+_AGENT_NAMES = {
+    "course-librarian": "Ders notu arama", "inbox": "Gelen kutusu",
+    "physics-partner": "Fizik düşünme partneri", "planner": "Takvim ve plan",
+    "project-watch": "Proje takibi", "quality-gate": "Kalite kontrolü", "quota-watch": "Kota takibi",
+    "recording-notes": "Kayıttan ders notu", "subscriptions": "Abonelikler", "threejs-explainer": "3B sahne",
+    "video-editor": "Video kurgu", "week-tracker": "Haftalık teslim takibi", "secretary": "Sekreter",
+}
+_INVENTORY = re.compile(
+    r"(?:(?:sende|elinde|ofiste) )?(?:(?:hangi|kac) (?:ajan|uzman)(?:lar|in|larin)?(?: var)?"
+    r"|(?:ajan|uzman)(?:lar)?(?:in|i|ini)? (?:ne(?:ler)?(?: var)?|hangileri|listele|say|goster))"
+)
+_WHY = re.compile(r"(?:peki )?(?:neden|niye)(?: (?:ya|boyle|olmadi|calismadi))?")
+
+
+def _quick_reply(text):
+    return {"task_id": uuid.uuid4().hex[:12], "text": text, "sorular": [], "outputs": [],
+            "pending_approvals": [], "artifacts": []}
+
+
+def _failure_explanation(reply, store):
+    agents = {out.agent for out in reply.outputs if out.errors}
+    if reply.kind == "error":
+        agents.add("secretary")
+    if not agents:
+        return None
+    traces = store.traces(reply.task_id)
+    failed = [_AGENT_NAMES[a] for a in sorted(agents & _AGENT_NAMES.keys())
+              if any(t["agent"] == a and t["status"] == "error" for t in traces)
+              and not any(t["agent"] == a and t["status"] == "ok" for t in traces)]
+    if failed:
+        return ", ".join(failed) + " adımının denediği modeller yanıt veremedi; o adım tamamlanmadı."
+    return "Önceki adım tamamlanmadı; nedeni kesin olarak doğrulayamadım."
 
 
 def _output_json(out) -> dict:
@@ -207,6 +241,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         sentence = str(body.get("sentence") or "").strip()
         if not sentence:
             raise HTTPException(400, "Boş görev")
+        key = chat_key(body.get("chat_id"))
         if google_read is not None:
             # This profile has live personal data. Reject reverse proxies/tunnels and non-loopback peers.
             headers = request.headers
@@ -217,6 +252,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                 raise HTTPException(403, "Google bağlantısı yalnızca bu bilgisayarda açılabilir.")
             if (direct := google_read(sentence)) is not None:
                 # No model, conversation log, pending action, or continuity cache receives this.
+                continuity.clear(key)
                 return JSONResponse({"task_id": uuid.uuid4().hex[:12], "text": direct, "sorular": [],
                                      "outputs": [], "pending_approvals": [], "artifacts": [], "sensitive": True},
                                     headers={"Cache-Control": "no-store"})
@@ -225,23 +261,22 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             primary = (office.get("secretary") or {}).get("model")
             text = f"Agent Office sekreteriyim. Ana sohbet modelim: {primary}." if primary else (
                 "Agent Office sekreteriyim. Bu sürümde ana sohbet modeli belirtilmemiş.")
-            return {"task_id": uuid.uuid4().hex[:12], "text": text, "sorular": [], "outputs": [],
-                    "pending_approvals": [], "artifacts": []}
-        if query in {"ajanlar ne var", "hangi ajanlar var", "ajanlar neler", "ajanlari listele", "kac ajanin var"}:
-            names = {
-                "course-librarian": "Ders notu arama", "inbox": "Gelen kutusu",
-                "physics-partner": "Fizik düşünme partneri", "planner": "Takvim ve plan",
-                "project-watch": "Proje takibi", "quality-gate": "Kalite kontrolü", "quota-watch": "Kota takibi",
-                "recording-notes": "Kayıttan ders notu", "subscriptions": "Abonelikler", "threejs-explainer": "3B sahne",
-                "video-editor": "Video kurgu", "week-tracker": "Haftalık teslim takibi",
-            }
+            result = _quick_reply(text)
+            continuity.add(key, sentence, OfficeReply(result["task_id"], text))
+            return result
+        if _WHY.fullmatch(query) and (reason := continuity.explanation(key)):
+            return _quick_reply(reason)
+        if _INVENTORY.fullmatch(query):
             active = load_agents(agents_dir, skipped=[])
-            text = f"{len(active)} ajan tanımlı:\n" + "\n".join(f"• {names.get(name, name)}" for name in sorted(active))
+            text = f"{len(active)} ajan tanımlı:\n" + "\n".join(
+                f"• {_AGENT_NAMES.get(name, name)}" for name in sorted(active))
             text += "\nBu liste, bağlı kaynakların çalıştığını doğrulamaz."
-            return {"task_id": uuid.uuid4().hex[:12], "text": text, "sorular": [], "outputs": [],
-                    "pending_approvals": [], "artifacts": []}
+            result = _quick_reply(text)
+            continuity.add(key, sentence, OfficeReply(result["task_id"], text),
+                           explanation="Liste sadece yapılandırılmış ajanları gösteriyor. "
+                                       "Bir ajanın gerçek veriyle çalıştığını görmek için ona bir iş vermek gerekiyor.")
+            return result
         started = time.monotonic()
-        key = chat_key(body.get("chat_id"))
         reply = media.plan(key, body["attachment"], sentence) if body.get("attachment") else None
         if reply is None:
             reply = calendar_chat.respond(key, sentence)
@@ -254,7 +289,14 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             if small_talk_answer(sentence) is None:
                 daily.remember(key, reply)
         sensitive = _has_sensitive(reply, office_dir)
-        continuity.add(key, sentence, reply, hidden=sensitive or bool(reply.pending_approvals))
+        hidden = sensitive or bool(reply.pending_approvals)
+        explanation = None
+        if not hidden and key:
+            try:
+                explanation = _failure_explanation(reply, store)
+            except Exception:
+                logging.getLogger(__name__).exception("Önceki adımın açıklaması hazırlanamadı")
+        continuity.add(key, sentence, reply, hidden=hidden, explanation=explanation)
         try:  # kayıt hatası kullanıcı cevabını asla bozmaz
             store.add_conversation(sentence, getattr(reply, "kind", None), reply.text,
                                    round((time.monotonic() - started) * 1000))

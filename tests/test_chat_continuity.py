@@ -116,3 +116,56 @@ def test_given_draft_is_reused_if_the_model_cannot_rephrase(tmp_path):
                                  "chat_id":str(uuid4())}).json()
     assert reply["text"] == "Video yarın hazır."
     assert reply["pending_approvals"] == []
+
+
+def test_agent_inventory_and_why_do_not_call_a_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.delenv("OFFICE_GOOGLE_READ_ACCOUNT", raising=False)
+    root = make_office(tmp_path, agents=("project-watch", "planner", "video-editor"))
+
+    def handler(sentence, **kwargs):
+        from office.secretary import OfficeReply
+        assert sentence == "ajan ne var ne zaman çalıştığını araştır"
+        return OfficeReply(uuid4().hex[:12], "Bu bir araştırma isteği.", kind="answer")
+
+    with TestClient(create_app(root, handler=handler, load_env=False), base_url="http://localhost") as c:
+        chat = str(uuid4())
+        for phrase in ("ajan ne var", "elinde hangi ajanlar var?", "ajanlarını say", "kaç ajanın var?"):
+            result = c.post("/task", json={"sentence":phrase,"chat_id":chat}).json()
+            assert "3 ajan" in result["text"] and "Video kurgu" in result["text"]
+            assert not result["outputs"]
+        answer = c.post("/task", json={"sentence":"neden","chat_id":chat}).json()
+        assert "yapılandırılmış" in answer["text"] and not answer["sorular"]
+        answer = c.post("/task", json={"sentence":"ajan ne var ne zaman çalıştığını araştır","chat_id":chat}).json()
+        assert answer["text"] == "Bu bir araştırma isteği."
+
+
+def test_why_explains_verified_specialist_failure_only_in_its_tab(tmp_path, monkeypatch):
+    from office.agent_runner import AgentOutput
+    from office.secretary import OfficeReply
+
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.delenv("OFFICE_GOOGLE_READ_ACCOUNT", raising=False)
+    root = make_office(tmp_path, agents=("project-watch",))
+    store = Store(root / "memory/office.db")
+    seen = []
+
+    def handler(sentence, **kwargs):
+        seen.append(sentence)
+        if sentence == "proje durumumu kontrol et":
+            store.log_trace("broken", "secretary", "gemini/flash", 0, 0, 1, 0, "ok")
+            store.log_trace("broken", "project-watch", "groq/example", 0, 0, 1, 0, "error")
+            return OfficeReply("broken", "Görev tamamlanamadı.", [AgentOutput("project-watch", "", errors=["dummy private error"])], kind="answer")
+        return OfficeReply("other", "Başka konu.")
+
+    with TestClient(create_app(root, handler=handler, load_env=False), base_url="http://localhost") as c:
+        def ask(text, chat):
+            return c.post("/task", json={"sentence":text,"chat_id":chat}).json()["text"]
+        chat = str(uuid4())
+        assert ask("proje durumumu kontrol et", chat) == "Görev tamamlanamadı."
+        reason = ask("neden", chat)
+        assert "Proje takibi" in reason and "model" in reason and "private" not in reason
+        assert ask("neden", str(uuid4())) == "Başka konu."
+        assert ask("farklı bir konu", chat) == "Başka konu."
+        assert ask("neden", chat) == "Başka konu."
+        assert seen == ["proje durumumu kontrol et", "neden", "farklı bir konu", "neden"]

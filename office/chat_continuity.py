@@ -48,7 +48,21 @@ class ChatContinuity:
                 return ()
             return tuple(previous[1])
 
-    def add(self, key, sentence, reply, *, hidden=False):
+    def explanation(self, key):
+        if not key:
+            return None
+        with self._lock:
+            previous = self._tabs.get(key)
+            if previous and monotonic() - previous[0] < TTL:
+                return previous[2]
+            return None
+
+    def clear(self, key):
+        if key:
+            with self._lock:
+                self._tabs.pop(key, None)
+
+    def add(self, key, sentence, reply, *, hidden=False, explanation=None):
         # A standalone greeting should neither re-open a prior task nor erase the referent of “peki onu…”.
         if not key or small_talk_answer(sentence) is not None:
             return
@@ -57,6 +71,6 @@ class ChatContinuity:
             previous = self._tabs.pop(key, None)
             turns = previous[1] if previous and monotonic() - previous[0] < TTL else deque(maxlen=MAX_TURNS)
             turns.append((sentence[:380], text))
-            self._tabs[key] = (monotonic(), turns)
+            self._tabs[key] = (monotonic(), turns, None if hidden else explanation)
             while len(self._tabs) > MAX_TABS:
                 self._tabs.popitem(last=False)
