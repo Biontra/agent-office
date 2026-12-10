@@ -36,3 +36,26 @@ def test_live_subscription_write_is_local_confirmed_and_not_a_payment(tmp_path, 
         read = request(c, "abonelik harcamalarımı göster", chat)
         assert "Claude" in read["text"] and "USD" in read["text"] and "ekstre bağlı değil" in read["text"]
         assert "zaten kayıtlı" in request(c, "bu ay Claude için 120 USD ödedim, aboneliklere ekle", chat)["text"]
+
+
+def test_visible_confirmation_cannot_apply_a_replaced_draft(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    (tmp_path / "office.yaml").write_text("{}")
+
+    def no_model(*args, **kwargs):
+        raise AssertionError("local subscription writes do not call a model")
+
+    chat = str(uuid4())
+    with TestClient(create_app(tmp_path, handler=no_model, load_env=False, google_read=lambda _: None),
+                    base_url="http://localhost", client=("127.0.0.1", 50000)) as c:
+        def ask(sentence, **extra):
+            return c.post("/task", json={"sentence": sentence, "chat_id": chat, **extra}).json()
+        old = ask("Claude’a $120 ödedim, aboneliğe yaz")
+        new = ask("Claude’a 125$ ödedim, aboneliğe yaz")
+        assert "120 USD" in old["text"] and "125 USD" in new["text"]
+        assert old["subscription_draft"] != new["subscription_draft"]
+        denied = ask("abonelik kaydını onayla", subscription_draft=old["subscription_draft"])
+        assert "eski" in denied["text"] and "kaydı yok" in ask("aboneliklerim ne durumda")["text"]
+        ok = ask("abonelik kaydını onayla", subscription_draft=new["subscription_draft"])
+        assert "Kaydettim" in ok["text"]
+        assert "125 USD" in ask("aboneliklerim ne durumda")["text"]

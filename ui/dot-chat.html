@@ -46,11 +46,25 @@ function fill(box,text){
  d.append(s,body);box.append(d);
  if(keep.length){const k=document.createElement('div');k.textContent=keep.join('\n\n');k.style.marginTop='8px';box.append(k);}
 }
-function response(text,sensitive,artifacts){
+function response(text,sensitive,artifacts,onReveal){
  const box=node('agent','');
  if(!sensitive){fill(box,text);showArtifacts(artifacts,box);return box;}
  const b=document.createElement('button');b.className='reveal';b.textContent='Hassas yanıtı göster';box.append(b);
- b.onclick=()=>{const t=document.createElement('span');b.replaceWith(t);fill(t,text);showArtifacts(artifacts,box);end();};return box;
+ b.onclick=()=>{const t=document.createElement('span');b.replaceWith(t);fill(t,text);showArtifacts(artifacts,box);if(onReveal)onReveal(box);end();};return box;
+}
+function subscriptionActions(box,token){
+ const section=node('approval','',box), buttons=[];
+ for(const [label,sentence] of [['Kaydı onayla','abonelik kaydını onayla'],['Vazgeç','abonelik kaydını iptal et']]){
+  const b=document.createElement('button');b.type='button';b.textContent=label;
+  section.append(b);buttons.push(b);
+  b.onclick=async()=>{
+   buttons.forEach(x=>x.disabled=true);
+   try{
+    const result=await api('/task',{sentence,chat_id,subscription_draft:token});
+    section.textContent=result.text;end();
+   }catch{buttons.forEach(x=>x.disabled=false);node('pending','İşlem doğrulanamadı.',section);}
+  };
+ }
 }
 function showArtifacts(entries, box){
  for(const item of entries||[]){
@@ -152,7 +166,8 @@ el('task').addEventListener('submit',async e=>{
    const r=await api('/task',{sentence,chat_id,attachment:attached});busy.remove();
    const t=typeof r.text==='string'&&r.text.trim()?r.text:'Bu görev için bir yanıt dönmedi.';
    // Keep a single result in chat; no raw trace or duplicated question list.
-   const box=response(r.artifacts?.length&&t.startsWith('Sahne kaydedildi:')?'Sahne hazır.':t,r.sensitive,r.artifacts);
+   const box=response(r.artifacts?.length&&t.startsWith('Sahne kaydedildi:')?'Sahne hazır.':t,r.sensitive,r.artifacts,
+     r.subscription_draft?box=>subscriptionActions(box,r.subscription_draft):null);
    try{await showApprovals(r.pending_approvals,box);}catch{node('pending','Onay isteği şu an yüklenemedi.',box);}
  }catch(err){busy.textContent=err instanceof Error&&err.message!=='Failed to fetch'?err.message:'Bu işi tamamlayamadım. İstersen yeniden gönder.';el('sentence').value=sentence;}
  finally{el('send').disabled=false;file.disabled=false;end();}

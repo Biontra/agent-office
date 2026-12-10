@@ -1,4 +1,6 @@
 """Private, manually entered subscription expenses. Never sends or pays anything."""
+from dataclasses import dataclass
+from uuid import uuid4
 from collections import OrderedDict, defaultdict
 from contextlib import closing
 from decimal import Decimal
@@ -13,16 +15,24 @@ from .daily_chat import _fold, istanbul_today
 _VENDORS = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
             "github copilot": "GitHub Copilot", "cursor": "Cursor", "netflix": "Netflix",
             "spotify": "Spotify", "adobe": "Adobe", "openrouter": "OpenRouter"}
-_AMOUNT = re.compile(r"(?<![\w.,+−-])(\d{1,6}(?:[,.]\d{1,2})?)\s*(dolar|usd|tl|try|eur|euro)(?!\w)")
-_SUB = r"abon[e]?lik\w*"
+_NUM = r"\d{1,6}(?:[,.]\d{1,2})?"
+_AMOUNT = re.compile(rf"(?<![\w.,+$−-])(?:\$[ ]*(?P<prefix>{_NUM})(?![\d,.])"
+                     rf"|(?P<value>{_NUM})\s*(?P<unit>dolar|usd|tl|try|eur|euro|\$)(?!\w))")
+_SUB = r"(?:abon[e]?lik|abonel[iğg])\w*"
 _READ = re.compile(rf"(?=.*\b{_SUB}\b)(?=.*\b(?:durumda|nasil|listele|goster|gosterir misin|ne|kac|harcadim|verdim|ozetle)\b)")
-_WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle)(?:r misin|sene)?[.!?]*$")
+_WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle|yaz)(?:r misin|sene)?[.!?]*$")
 _OTHER_ACTION = re.compile(r"\b(?:gonder\w*|iptal\w*|sil\w*|odeme\w* yap|satin al\w*|para aktar\w*|degistir\w*)\b")
 _CONFIRM = re.compile(r"abon[e]?lik kaydini (onayla|iptal et)")
 
 
 def _amount(cents):
     return f"{cents // 100},{cents % 100:02}" if cents % 100 else str(cents // 100)
+
+
+@dataclass(frozen=True)
+class SubscriptionDraft:
+    text: str
+    token: str
 
 
 class LocalSubscriptions:
@@ -49,13 +59,16 @@ class LocalSubscriptions:
             return db.execute("SELECT vendor,cents,currency FROM expenses WHERE month=? ORDER BY rowid",
                               (month,)).fetchall()
 
-    def respond(self, key, sentence):
+    def respond(self, key, sentence, expected_draft=None):
         q = _fold(sentence).replace("'", " ").replace("’", " ")
         q = " ".join(q.split())
         month = istanbul_today().strftime("%Y-%m")
         if decision := _CONFIRM.fullmatch(q):
             with self._lock:
-                draft = self._drafts.pop(key, None)
+                draft = self._drafts.get(key)
+                if expected_draft is not None and (not draft or draft[2] != expected_draft):
+                    return "Bu onay eski bir taslağa ait; güncel kayıt değişmedi."
+                self._drafts.pop(key, None)
             if not draft or monotonic() - draft[0] >= 600:
                 return "Bu sohbette bekleyen bir abonelik kaydı bulamadım."
             if decision[1] == "iptal et":
@@ -86,23 +99,27 @@ class LocalSubscriptions:
                 return "Kayıt hazırlamadım. Servisi, ödediğin tek tutarı ve para birimini yaz."
             if re.search(r"\b(?:gecen ay|gelecek ay|yarin|sonraki ay)\b", q):
                 return "Bu ekrandan yalnızca bu aya ait ödemeleri kaydedebiliyorum; bir şey kaydetmedim."
-            value, unit = amounts[0].groups()
+            prefix, value, unit = amounts[0].groups()
+            if prefix is not None:
+                value, unit = prefix, "$"
             cents = int(Decimal(value.replace(",", ".")) * 100)
             if cents <= 0:
                 return "Tutar sıfırdan büyük olmalı; bir şey kaydetmedim."
-            currency = {"dolar":"USD", "usd":"USD", "tl":"TRY", "try":"TRY", "eur":"EUR", "euro":"EUR"}[unit]
+            currency = {"$":"USD", "dolar":"USD", "usd":"USD", "tl":"TRY", "try":"TRY", "eur":"EUR", "euro":"EUR"}[unit]
             vendor = vendors[0]
             try:
                 if (vendor, cents, currency) in self._rows(month):
                     return "Bu harcama zaten kayıtlı; ikinci kez eklemedim."
             except (sqlite3.Error, OSError):
                 return "Yerel kaydı okuyamadım; bir şey kaydetmedim."
+            token = uuid4().hex
             with self._lock:
-                self._drafts[key] = (monotonic(), (month, vendor, cents, currency))
+                self._drafts[key] = (monotonic(), (month, vendor, cents, currency), token)
                 while len(self._drafts) > 128:
                     self._drafts.popitem(last=False)
-            return (f"{vendor} · {_amount(cents)} {currency} ({month}) için taslak hazırladım; henüz kaydetmedim. "
-                    "Kaydetmek için “abonelik kaydını onayla” yaz. Herhangi bir ödeme yapılmaz.")
+            return SubscriptionDraft(
+                f"{vendor} · {_amount(cents)} {currency} ({month}) için taslak hazırladım; henüz kaydetmedim. "
+                "Onaylarsan sadece harcama kaydına eklenir, ödeme yapılmaz.", token)
 
         if _READ.search(q):
             try:
