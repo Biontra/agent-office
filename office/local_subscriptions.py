@@ -20,9 +20,23 @@ _AMOUNT = re.compile(rf"(?<![\w.,+$−-])(?:\$[ ]*(?P<prefix>{_NUM})(?![\d,.])"
                      rf"|(?P<value>{_NUM})\s*(?P<unit>dolar|usd|tl|try|eur|euro|\$)(?!\w))")
 _SUB = r"(?:abon[e]?lik|abonel[iğg])\w*"
 _READ = re.compile(rf"(?=.*\b{_SUB}\b)(?=.*\b(?:durumda|nasil|listele|goster|gosterir misin|ne|kac|harcadim|verdim|ozetle)\b)")
-_WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle|yaz)(?:r misin|sene)?[.!?]*$")
+_MONTH = re.compile(r"\bbu ay(?:a|in)?\b")
+_PAID = re.compile(r"\b(?:odedim|verdim|harcadim)\b")
+_WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle|yaz)(?:r misin|ar misin|er misin|sana|sene)?[.!?]*$")
 _OTHER_ACTION = re.compile(r"\b(?:gonder\w*|iptal\w*|sil\w*|odeme\w* yap|satin al\w*|para aktar\w*|degistir\w*)\b")
 _CONFIRM = re.compile(r"abon[e]?lik kaydini (onayla|iptal et)")
+
+
+def _short_expense(query, write, amounts, vendors):
+    """A terse explicit monthly write, not a price question, draft, or payment."""
+    if not (write and len(amounts) == len(vendors) == 1 and _MONTH.search(query)):
+        return False
+    head = _AMOUNT.sub(" ", query[:write.start()])
+    head = re.sub(rf"\b{re.escape(vendors[0][0])}\b", " ", head)
+    head = _MONTH.sub(" ", head)
+    words = set(re.findall(r"\w+", head))
+    return words <= {"a", "e", "icin", "adina", "harcama", "harcamaya", "harcamalar", "harcamalarina",
+                     "harcamalarima", "harcamalarin", "gider", "gidere", "giderlere", "giderlerine", "giderlerime", "da", "de"}
 
 
 def _amount(cents):
@@ -84,18 +98,20 @@ class LocalSubscriptions:
                 return "Bu harcama zaten kayıtlı; ikinci kez eklemedim."
             return f"Kaydettim: {vendor}, {_amount(cents)} {currency} ({period}). Ödeme yapmadım."
 
-        if not re.search(rf"\b{_SUB}\b", q):
+        write = _WRITE.search(q)
+        amounts = list(_AMOUNT.finditer(q)) if write else []
+        vendors = [(raw, name) for raw, name in _VENDORS.items() if re.search(rf"\b{re.escape(raw)}\b", q)] if write else []
+        shorthand = _short_expense(q, write, amounts, vendors)
+        if not re.search(rf"\b{_SUB}\b", q) and not shorthand:
             return None
         if _OTHER_ACTION.search(q):
             return "Bu sohbet yalnızca daha önce ödediğin abonelik harcamalarını kaydeder; işlem yapılmadı."
-        if _WRITE.search(q):
+        if write:
             with self._lock:
                 self._drafts.pop(key, None)
             if not key:
                 return "Kayıt hazırlamak için sohbeti yenileyip tekrar yaz."
-            amounts = list(_AMOUNT.finditer(q))
-            vendors = [name for raw, name in _VENDORS.items() if re.search(rf"\b{re.escape(raw)}\b", q)]
-            if len(amounts) != 1 or len(vendors) != 1 or not re.search(r"\b(?:odedim|verdim|harcadim)\b", q):
+            if len(amounts) != 1 or len(vendors) != 1 or not (shorthand or _PAID.search(q)):
                 return "Kayıt hazırlamadım. Servisi, ödediğin tek tutarı ve para birimini yaz."
             if re.search(r"\b(?:gecen ay|gelecek ay|yarin|sonraki ay)\b", q):
                 return "Bu ekrandan yalnızca bu aya ait ödemeleri kaydedebiliyorum; bir şey kaydetmedim."
@@ -106,7 +122,7 @@ class LocalSubscriptions:
             if cents <= 0:
                 return "Tutar sıfırdan büyük olmalı; bir şey kaydetmedim."
             currency = {"$":"USD", "dolar":"USD", "usd":"USD", "tl":"TRY", "try":"TRY", "eur":"EUR", "euro":"EUR"}[unit]
-            vendor = vendors[0]
+            vendor = vendors[0][1]
             try:
                 if (vendor, cents, currency) in self._rows(month):
                     return "Bu harcama zaten kayıtlı; ikinci kez eklemedim."

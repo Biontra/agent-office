@@ -59,3 +59,28 @@ def test_visible_confirmation_cannot_apply_a_replaced_draft(tmp_path, monkeypatc
         ok = ask("abonelik kaydını onayla", subscription_draft=new["subscription_draft"])
         assert "Kaydettim" in ok["text"]
         assert "125 USD" in ask("aboneliklerim ne durumda")["text"]
+
+
+def test_shorthand_expense_is_a_draft_but_prices_and_payments_are_not(tmp_path):
+    from office.local_subscriptions import LocalSubscriptions, SubscriptionDraft
+
+    tracker = LocalSubscriptions(tmp_path)
+    chat = str(uuid4())
+    for phrase, amount in (
+        ("claude 120 dolar bu aya yaz", "120 USD"),
+        ("bu aya Spotify 49,90 TL ekle", "49,90 TRY"),
+        ("ChatGPT için bu ay 20 USD kaydet", "20 USD"),
+        ("bu ayın giderlerine cursor 20$ yazsana", "20 USD"),
+    ):
+        draft = tracker.respond(chat, phrase)
+        assert isinstance(draft, SubscriptionDraft), (phrase, draft)
+        assert amount in draft.text and "henüz kaydetmedim" in draft.text
+    for phrase in (
+        "Claude bu ay 120 dolar mı?",
+        "Claude 120 dolar için bu ay bir e-posta yaz",
+        "Claude için bu ay 120 dolar ödeme yap",
+        "Claude 120 dolar gelecek aya yaz",
+        "Claude 120 dolar bu aya yazma",
+    ):
+        assert not isinstance(tracker.respond(chat, phrase), SubscriptionDraft), phrase
+    assert not tracker.path.exists()
