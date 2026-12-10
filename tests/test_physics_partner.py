@@ -339,3 +339,10 @@ def test_explicit_scene_leaves_physics_without_asking_physics_model(office):
     assert [out.agent for out in reply.outputs] == ["threejs-explainer"]
     assert models.kinds().count("physics") == 1
     assert sessions(office).suspended_session("physics-partner") is not None
+
+
+def test_natural_explicit_physics_partner_prefix_only():
+    from office.handoff import command_rest
+    assert command_rest("Fizik düşünme partneri: bu gözlemi sorgula") == "bu gözlemi sorgula"
+    assert command_rest("fizik partneri, fikrimi sorgula") == "fikrimi sorgula"
+    assert command_rest("fizik partneri nedir?") is None

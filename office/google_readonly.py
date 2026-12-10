@@ -13,7 +13,7 @@ import subprocess
 from .calendar_ics import TZ
 
 _MAIL = re.compile(r"\b(?:gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*|e[- ]?postalarim\w*)\b")
-_READ = re.compile(r"\b(?:ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
+_READ = re.compile(r"\b(?:kimden|kim gonderdi|gondereni|ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
 _WRITE = re.compile(r"\b(?:sil\w*|gonder\w*|iptal\w*|arsivle\w*|yanitla\w*|ekle\w*|tasi\w*|degistir\w*|cevap yaz\w*|paylas\w*)\b")
 
 
@@ -31,8 +31,11 @@ _REPO_INVENTORY = re.compile(
 _DAY_PART = re.compile(
     r"(?:peki )?(ogleden sonra|sabah|aksam)(?: (?:ne(?:ler)? var|peki|nasil|bos muyum))?"
 )
+_WEEK_SOURCE = re.compile(r"\b(?:nexa|fellowship|hafta\s+\d{1,2})\b")
+_WEEK_INFO = re.compile(r"\b(?:teslim\w*|sunum\w*|sahne\w*)\b")
+_WEEK_QUESTION = re.compile(r"\b(?:ne zaman|hangi\s+(?:tarih\w*|gun\w*)|saat\w*|ayni gun|kac gun|ne)\b")
 _PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul)")
-_TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana matematikte fizikte notlarda notlarimda notumda notta ders dersin konu konusu geciyor var bir bu".split())
+_TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana matematik matematikte fizik fizikte notlarda notlarimda notumda notta ders dersin konu konusu geciyor var bir bu".split())
 _TOMORROW = re.compile(r"yarin (?:ne var|takvimde ne var|programim ne|ne isim var)")
 
 
@@ -154,7 +157,7 @@ class GoogleReadOnly:
         from .daily_chat import _fold, istanbul_today
 
         query = _fold(sentence)
-        if _WRITE.search(query):
+        if _WRITE.search(re.sub(r"\bkim gonderdi\b", "", query)):
             return None
         period = _agenda_period(query)
         if period or calendar_day is not None:
@@ -214,11 +217,60 @@ class GoogleReadOnly:
                                   *(lines[:1] if one and lines else lines or ["Gelen kutunda e-posta yok."])))
             except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
                 return "Gmail’e ulaşamadım. Gelen kutunun boş olduğunu varsaymadım."
+        if _WEEK_SOURCE.search(query) and _WEEK_INFO.search(query) and _WEEK_QUESTION.search(query):
+            return self._week_sheet(query)
         if _REPOS.fullmatch(query) or _REPO_INVENTORY.fullmatch(query):
             return self._repos()
         if _PAGE.search(query):
             return self._course_pages(query)
         return None
+
+    @staticmethod
+    def _week_sheet(query):
+        from .agent_runner import load_tools
+        from .config import load_agents
+        from .daily_chat import _fold, istanbul_today
+
+        folder = os.getenv("OFFICE_LOCAL_READ_WEEK_DIR")
+        if not folder:
+            return "NEXA görev belgesi bağlı değil; teslim veya sunum tarihi uydurmayacağım."
+        wanted = re.search(r"\b(?:hafta|week)\s+(\d{1,2})\b", query)
+        today = istanbul_today()
+        try:
+            root = Path(__file__).resolve().parent.parent
+            worker = load_tools(load_agents(root / "agents")["week-tracker"])
+            sources = worker.find_task_files(Path(folder).expanduser())
+            if wanted:
+                sources = [p for p in sources if worker._week_number(p) == int(wanted[1])]
+            if not sources:
+                return "İstenen haftaya ait görev belgesini bağlı klasörde bulamadım."
+            dates = worker.extract_deadlines(worker.read_task_file(sources[0]), today.year)
+        except Exception:
+            return "Bağlı görev belgesini okuyamadım; tarihleri doğrulayamıyorum."
+        targets = set()
+        if "teslim" in query:
+            targets.add("ara teslim" if "ara teslim" in query else "teslim")
+        if "sunum" in query or "sahne" in query:
+            targets.add("sunum")
+        matches = {}
+        for row in dates:
+            label = _fold(row["label"])
+            if label in targets and (label not in matches or (not matches[label]["time"] and row["time"])):
+                matches[label] = row
+        if not matches:
+            return "Bağlı görev belgesinde istenen tarihleri doğrulayamadım."
+        lines = ["NEXA görev belgesi:"]
+        for label in ("ara teslim", "teslim", "sunum"):
+            if label not in targets:
+                continue
+            row = matches.get(label)
+            stamp = (datetime.fromisoformat(row["date"]).strftime("%d.%m") +
+                     (f" saat {row['time']}" if row["time"] else "; saat belirtilmemiş")) if row else "belgede doğrulanamadı"
+            lines.append(f"• {label.capitalize()}: {stamp}")
+        if "ayni gun" in query and {"teslim", "sunum"} <= matches.keys():
+            lines.append("İkisi aynı gün." if matches["teslim"]["date"] == matches["sunum"]["date"]
+                         else "Teslim ve sunum farklı günlerde.")
+        return "\n".join(lines)
 
     @staticmethod
     def _repos():

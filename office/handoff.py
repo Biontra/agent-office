@@ -17,6 +17,9 @@ def _fold(text: str) -> str:
 def command_rest(sentence: str) -> str | None:
     """The text after a leading "/fizik" (may be ""), or None when the sentence is not that command."""
     text = sentence.lstrip()
+    explicit = re.match(r"fizik (?:d[üu][şs][üu]nme )?partneri\s*[:,]\s*", text, re.I)
+    if explicit:
+        return text[explicit.end():].strip()
     if _fold(text[:len(COMMAND)]) != COMMAND:
         return None
     rest = text[len(COMMAND):]

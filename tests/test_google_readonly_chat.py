@@ -121,7 +121,7 @@ def test_short_personal_source_requests_use_only_the_live_source(tmp_path, monke
     monkeypatch.setattr(reader, "_json", fetch)
     for request in ("takvimde ne var", "ajandamda ne var", "bugün takvimimde neler var"):
         assert "Google Takvim" in reader.respond(request)
-    for request in ("son mailim ne", "en son gelen e-posta hangisi?"):
+    for request in ("son mailim ne", "en son gelen e-posta hangisi?", "gelen son e-posta kimden geldi?", "son maili kim gönderdi?"):
         assert "Gerçek test iletisi" in reader.respond(request)
     assert "ders" in reader.respond("matematikte zincir kuralı sayfası kaç").lower()
     assert "bağlı değil" in reader.respond("kod repoları ne")
@@ -201,3 +201,24 @@ def test_local_repo_inventory_variations_do_not_run_a_model(monkeypatch):
     for q in ("hangi repolar bağlı", "şu mac'te hangi repolar bağlı", "yerel git depolarını listele"):
         assert g.respond(q) == "Gerçek yerel repo listesi"
     assert g.respond("bu repoyu sil") is None
+
+
+def test_live_week_question_uses_only_the_requested_official_sheet(tmp_path, monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+    monkeypatch.setenv("OFFICE_LOCAL_READ_WEEK_DIR", str(tmp_path))
+    (tmp_path/"NEXA_Week_6_Tasks.txt").write_text(
+        "ARA TESLİM ÇAR 09.12\nTESLİM CUMA 11.12 · 18.00\nSUNUM PAZAR 13.12 · 19.00")
+    (tmp_path/"NEXA_Week_7_Tasks.txt").write_text("TESLİM CUMA 18.12 · 20.00")
+    g = GoogleReadOnly("owner@example.invalid")
+    answer = g.respond("NEXA hafta 6 teslimi ve sunumu hangi tarihte?")
+    assert "11.12" in answer and "13.12" in answer and "18.12" not in answer
+    assert "18:00" in answer and "19:00" in answer
+    assert "bulamadım" in g.respond("NEXA hafta 8 teslimi ne zaman?")
+
+
+def test_subject_noun_before_notlar_does_not_become_part_of_the_phrase(tmp_path, monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+    monkeypatch.setenv("OFFICE_LOCAL_READ_COURSE_DIR", str(tmp_path))
+    (tmp_path/"Ders.txt").write_text("Giriş\fZincir kuralı bileşke fonksiyon içindir.")
+    assert "Ders.txt, s. 2" in GoogleReadOnly("owner@example.invalid").respond(
+        "matematik notlarımda zincir kuralı hangi sayfada")
