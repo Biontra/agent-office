@@ -1,0 +1,38 @@
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+
+from ui.app import create_app
+
+
+def test_live_subscription_write_is_local_confirmed_and_not_a_payment(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    (tmp_path / "office.yaml").write_text("{}")
+
+    def no_model(*args, **kwargs):
+        raise AssertionError("a model must not see local finance data")
+
+    def request(c, sentence, chat):
+        r = c.post("/task", json={"sentence": sentence, "chat_id": chat})
+        assert r.status_code == 200
+        return r.json()
+
+    def client():
+        return TestClient(create_app(tmp_path, handler=no_model, load_env=False,
+                                     google_read=lambda _: None),
+                          base_url="http://localhost", client=("127.0.0.1", 50000))
+
+    chat, other = str(uuid4()), str(uuid4())
+    with client() as c:
+        assert "kaydı yok" in request(c, "aboneliklerim ne durumda", chat)["text"]
+        for bad in ("-120", "1.200", "12000,000"):
+            assert "Kayıt hazırlamadım" in request(c, f"Claude için {bad} dolar verdim aboneliklere ekle", chat)["text"]
+        r = request(c, "bu ay claude a 120 dolar verdim bunu abonliklere ekle", chat)
+        assert r["sensitive"] and "120 USD" in r["text"] and "henüz kaydetmedim" in r["text"]
+        assert "bulamadım" in request(c, "abonelik kaydını onayla", other)["text"]
+        assert "kaydı yok" in request(c, "bu ay aboneliklere ne verdim?", other)["text"]
+        assert "Kaydettim" in request(c, "abonelik kaydını onayla", chat)["text"]
+    with client() as c:
+        read = request(c, "abonelik harcamalarımı göster", chat)
+        assert "Claude" in read["text"] and "USD" in read["text"] and "ekstre bağlı değil" in read["text"]
+        assert "zaten kayıtlı" in request(c, "bu ay Claude için 120 USD ödedim, aboneliklere ekle", chat)["text"]

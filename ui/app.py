@@ -25,6 +25,7 @@ from office.chat_media import ChatMedia, ChatNotes, SCENE_POLICY, VIDEO_RESULT, 
 from office.daily_chat import DailyChat, chat_key, _fold
 from office.executors import approval_allowed, execute
 from office.google_readonly import GoogleReadOnly
+from office.local_subscriptions import LocalSubscriptions
 from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
 from office.secretary import OfficeReply, handle
 from office.sorular import azami_of, duz_soru_uyar, son_kapi
@@ -180,6 +181,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     if google_read is None and (account := os.environ.get('OFFICE_GOOGLE_READ_ACCOUNT')):
         google_read = GoogleReadOnly(account).respond
     continuity = ChatContinuity()
+    subscriptions = LocalSubscriptions(store.db_path.parent)
     calendar_chat = CalendarChat(store)
     media = ChatMedia(office_dir, agents_dir, store)
     notes = ChatNotes(office_dir)
@@ -250,7 +252,10 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             if (forwarded or _host_name(headers.get("host", "")) not in LOCAL_HOSTS
                     or request.client is None or request.client.host not in ("127.0.0.1", "::1")):
                 raise HTTPException(403, "Google bağlantısı yalnızca bu bilgisayarda açılabilir.")
-            if (direct := google_read(sentence)) is not None:
+            direct = subscriptions.respond(key, sentence)
+            if direct is None:
+                direct = google_read(sentence)
+            if direct is not None:
                 # No model, conversation log, pending action, or continuity cache receives this.
                 continuity.clear(key)
                 return JSONResponse({"task_id": uuid.uuid4().hex[:12], "text": direct, "sorular": [],

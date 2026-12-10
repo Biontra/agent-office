@@ -16,6 +16,7 @@ _WRITE = re.compile(r"\b(?:sil\w*|gonder\w*|iptal\w*|arsivle\w*|yanitla\w*|ekle\
 
 _AGENDA_WORDS = frozenset("bu hafta haftaki haftanin haftalik bugun yarin ne neler var nasil takvimde takvimimde takvimim programim programda isim islerim hangi yapacagim".split())
 _CAL_NO_DATE = re.compile(r"(?:takvimde|takvimim(?:de)?|ajandam(?:da)?|programim(?:da)?) (?:ne(?:ler)? var|ne|nasil)")
+_WEEK_PLAN = re.compile(r"(?:bu hafta(?:ki)?|haftalik|bu haftanin) (?:planim|programim|ajandam|takvimim) (?:ne(?:ler var)?|nasil(?: gorunuyor)?)")
 _BUSY_WEEK = re.compile(r"bu hafta(?:ki)? (?:hangi gunler? (?:doluyum|mesgulum)|hangi gun(?:ler)? (?:islerim|etkinliklerim) var)")
 _LATEST = re.compile(r"\b(?:son|en son|sonuncu)\b")
 _PLURAL_MAIL = re.compile(r"\b(?:mail(?:ler|leri)|e[- ]?posta(?:lar|lari))\w*\b")
@@ -46,7 +47,7 @@ def _agenda_period(query):
         return None
     def exact(text):
         text = " ".join({"neler": "ne", "takvimimde": "takvimde", "programda": "takvimde"}.get(w, w) for w in text.split())
-        if _WEEK_REQUEST.fullmatch(text) or _BUSY_WEEK.fullmatch(text):
+        if _WEEK_REQUEST.fullmatch(text) or _BUSY_WEEK.fullmatch(text) or _WEEK_PLAN.fullmatch(text):
             return "week"
         if _DAY_REQUEST.fullmatch(text) or _CAL_NO_DATE.fullmatch(text):
             return "today"
