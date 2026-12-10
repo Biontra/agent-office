@@ -1549,7 +1549,13 @@ def test_s4_ideal_cevaplar_hepsi_gecer():
     for _, g, ideal in _olculen_gorevler():
         assert _model_puani(ideal, g), g["id"]
         n += 1
-    assert n >= 115
+    # These three scenarios now produce a real code-backed result instead of asking a model
+    # to echo known data. The family test above still scores them and verifies no model call.
+    migrated = {"inbox-01", "inbox-05", "recording-notes-08"}
+    for case_id in migrated:
+        agent, _ = case_id.rsplit("-", 1)
+        assert _ideal(agent)[case_id] is None
+    assert n + len(migrated) >= 115
 
 
 def test_s4_threejs_ve_course_librarian_promptunda_kabul_kelimesi_yok():
