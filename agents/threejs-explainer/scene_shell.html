@@ -54,7 +54,17 @@ if (sceneLabel2d) {
       if (availableWidth > 0) {
         const width = Number.isFinite(maxWidth) && maxWidth > 0
           ? Math.min(maxWidth, availableWidth) : availableWidth;
-        return originalSceneFillText.call(this, text, x, y, width);
+        // A fitted label can still cross a bright object such as the white rod.
+        this.save();
+        try {
+          this.strokeStyle = "rgba(0, 0, 0, .88)";
+          this.lineWidth = Math.max(3, Math.min(8, this.canvas.height * .055));
+          this.lineJoin = "round";
+          this.strokeText(text, x, y, width);
+          return originalSceneFillText.call(this, text, x, y, width);
+        } finally {
+          this.restore();
+        }
       }
     }
     return maxWidth === undefined ? originalSceneFillText.call(this, text, x, y)
@@ -75,6 +85,48 @@ if (!lit) {  // lit materials (Standard/Phong/Lambert) are black without a light
   const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(3, 5, 4); scene.add(sun);
 }
 
+// Fit camera-facing canvas labels in the actual film frame, not just in their textures.
+function fitSceneLabels(scene, camera) {
+  const restore = [];
+  scene.updateMatrixWorld(true);
+  camera.updateWorldMatrix(true, false);
+  scene.traverseVisible((label) => {
+    if (!label.isSprite || !label.material?.map?.isCanvasTexture) return;
+    const anchor = label.getWorldPosition(new THREE.Vector3());
+    const view = anchor.clone().applyMatrix4(camera.matrixWorldInverse);
+    if (view.z >= -camera.near || view.z <= -camera.far) return;
+    const scale = label.getWorldScale(new THREE.Vector3());
+    const depth = camera.isPerspectiveCamera && label.material.sizeAttenuation ? -view.z : 1;
+    const proj = camera.projectionMatrix.elements;
+    const corner = [];
+    const a = label.material.rotation || 0;
+    for (const u of [0, 1]) for (const v of [0, 1]) {
+      const x = (u - label.center.x) * Math.abs(scale.x);
+      const y = (v - label.center.y) * Math.abs(scale.y);
+      corner.push([(x * Math.cos(a) - y * Math.sin(a)) * proj[0] / depth,
+                   (x * Math.sin(a) + y * Math.cos(a)) * proj[5] / depth]);
+    }
+    const xs = corner.map((p) => p[0]), ys = corner.map((p) => p[1]);
+    const minX = Math.min(...xs), maxX = Math.max(...xs);
+    const minY = Math.min(...ys), maxY = Math.max(...ys);
+    const limit = 0.94;
+    const shrink = Math.min(1, 2 * limit / (maxX - minX), 2 * limit / (maxY - minY));
+    const p = anchor.clone().project(camera);
+    const x = THREE.MathUtils.clamp(p.x, -limit - minX * shrink, limit - maxX * shrink);
+    const y = THREE.MathUtils.clamp(p.y, -limit - minY * shrink, limit - maxY * shrink);
+    const pos = label.position.clone(), size = label.scale.clone();
+    const depthTest = label.material.depthTest;
+    restore.push(() => { label.position.copy(pos); label.scale.copy(size); label.material.depthTest = depthTest; });
+    if (x !== p.x || y !== p.y) {
+      p.set(x, y, p.z).unproject(camera);
+      label.position.copy(label.parent ? label.parent.worldToLocal(p) : p);
+    }
+    if (shrink < 1) label.scale.multiplyScalar(shrink);
+    label.material.depthTest = false; // scene geometry should not obscure an informational label
+  });
+  return () => { for (const undo of restore.reverse()) undo(); };
+}
+
 const fixed = new URLSearchParams(location.search).get("t");
 let start = performance.now();
 let recorder = null;
@@ -82,7 +134,8 @@ let recorder = null;
 function frame(now) {
   const t = fixed !== null ? Math.max(0, parseFloat(fixed) || 0) : Math.min((now - start) / 1000, window.SCENE_SECONDS);
   update(t);
-  renderer.render(scene, camera);
+  const restore = fitSceneLabels(scene, camera);
+  try { renderer.render(scene, camera); } finally { restore(); }
   if (fixed !== null) return;
   if (t >= window.SCENE_SECONDS) {
     if (recorder && recorder.state === "recording") recorder.stop();

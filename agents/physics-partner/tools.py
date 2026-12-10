@@ -9,6 +9,7 @@ from pathlib import Path
 
 from office.agent_runner import SKILLS_DIR, UNTRUSTED_NOTE
 from office.guard import wrap_untrusted
+from office.handoff import direct_answer_requested, question_only_requested
 from office.mcp_client import McpUnavailable, call_tool
 from office.models import NoModelAvailable, complete, only_empty_nothing_skipped
 from office.pdf_index import PdfIndex
@@ -167,7 +168,15 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
             f"Kullanıcının cümlesi (aynen):\n{sentence}")
     if blocks:
         user += f"\n\nKaynaklar:\n{blocks}"
-    messages = [{"role": "system", "content": _system_prompt()}, {"role": "user", "content": user}]
+    only_question = question_only_requested(sentence) or (
+        state.get("only_question") is True and not direct_answer_requested(sentence))
+    if only_question or "only_question" in state:
+        state = {**state, "only_question": only_question}
+    instruction = _system_prompt()
+    if only_question:
+        instruction += ("\nKullanıcı yalnız bir soru istiyor. Hamle soru olsun. Mesaj sadece tek soru olsun: "
+                        "açıklama, önsöz, ipucu veya cevabı ima eden bir önerme yazma.")
+    messages = [{"role": "system", "content": instruction}, {"role": "user", "content": user}]
     for attempt in range(2):
         try:
             text = complete(chain or DEFAULT_CHAIN, messages, store=store, task_id=task_id,
@@ -181,6 +190,12 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
             issues = check_turn(turn, sources)
         except (ValueError, json.JSONDecodeError):
             turn, issues = None, ["cevap çözülebilir JSON değil"]
+        if not issues and only_question:
+            message = _etiketsiz(turn["mesaj"]).strip()
+            if (turn["hamle"] != "soru" or soru_sayisi(message) != 1 or not message.endswith("?")
+                    or re.search(r"[.!?…]\s+\S|[\r\n]", message)
+                    or re.match(r"^(?:çünkü|cevap[: ]|yanıt[: ]|evet[, ]|hayır[, ])", message, re.I)):
+                issues.append("yalnız tek soru yaz; yanıt ya da açıklama ekleme")
         if not issues:
             if turn["hamle"] == "konu_disi":
                 return "", state, "konu_disi"

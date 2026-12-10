@@ -355,3 +355,24 @@ def test_question_mislabeled_as_claim_does_not_replace_user_statement(mod):
                            "peki aralrı eşit 3 çizgiyle neyi kıyaslaym? tek soru sor")
     assert f"Kendi cümlenle iddian: {first}" in mod.closing_card(state)
     assert len(state["iddia"]) == 1
+
+
+def test_punctuation_free_physics_opens_partner_and_rejects_a_solution(office):
+    topic = "ay tutulmasinda golgenin kenari neden hep kavisli olsun tek soru sor cevabi verme"
+    models = Models([turn("Kenar yuvarlaktır. Bunu hangi gözlemle sınarsın?"),
+                     turn("Gölgeyi farklı açılardan karşılaştırırsan neye bakarsın?"),
+                     turn("Çünkü Dünya küredir.", hamle="kavram"),
+                     turn("Bunu başka hangi gölgeyle karşılaştırırsın?")])
+    reply = run(office, "fizik partneri " + topic, models)
+    assert reply.text == "Gölgeyi farklı açılardan karşılaştırırsan neye bakarsın?"
+    assert sessions(office).active_session()["state"]["konu"] == topic
+    follow = run(office, "peki bakis yonumu degistirsem", models)
+    assert follow.text == "Bunu başka hangi gölgeyle karşılaştırırsın?"
+    assert models.kinds() == ["physics"] * 4
+
+
+def test_natural_question_only_does_not_match_general_meta_mentions():
+    from office.handoff import command_rest
+    assert command_rest("fizik dusunme partneri ipucu verme tek bi soru sor") == "ipucu verme tek bi soru sor"
+    assert command_rest("fizik partneri nasıl çalışıyor") is None
+    assert command_rest("geçen fizik partneri vardı") is None

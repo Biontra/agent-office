@@ -4,7 +4,7 @@ import re
 
 HANDOFF_WORDS = ("fizik partneri", "fikrimi sorgula", "hocayla tartışacağım", "nasıl biliyoruz",
                  "nasıl ayırt ederim", "nasıl kurardık", "neye dayanarak")
-# In chat the partner opens only with the explicit command; plain sentences that mention physics go the normal way.
+# A named request is allowed with or without punctuation; unrelated mentions stay in normal chat.
 COMMAND = "/fizik"
 END_WORDS = ("bitir", "yeter")
 SEPARATORS = (":", ",")
@@ -14,12 +14,33 @@ def _fold(text: str) -> str:
     return text.replace("İ", "i").replace("I", "ı").lower()
 
 
+def _ascii(text: str) -> str:
+    return _fold(text).translate(str.maketrans("çğıöşü", "cgiosu"))
+
+
+def question_only_requested(text: str) -> bool:
+    return bool(re.search(r"\b(?:(?:tek|sadece) (?:bir |bi )?soru\w*|"
+                          r"(?:cevab|yanit|cozum)\w* (?:verme|soyleme|anlatma)\w*)\b", _ascii(text)))
+
+
+def direct_answer_requested(text: str) -> bool:
+    return bool(re.search(r"\b(?:cevabi|yaniti|cozumu) (?:simdi )?(?:ver|soyle|anlat)\b", _ascii(text)))
+
+
 def command_rest(sentence: str) -> str | None:
     """The text after a leading "/fizik" (may be ""), or None when the sentence is not that command."""
     text = sentence.lstrip()
     explicit = re.match(r"fizik (?:d[üu][şs][üu]nme )?partneri\s*[:,]\s*", text, re.I)
     if explicit:
         return text[explicit.end():].strip()
+    natural = re.match(r"fizik\s+(?:d[üu][şs][üu]nme\s+)?partneri(?:\s+|$)", text, re.I)
+    if natural:
+        rest = text[natural.end():].strip()
+        folded = _ascii(rest)
+        # A named request to question the user's thinking is not a meta question about the agent.
+        if (not rest or question_only_requested(rest) or
+                re.search(r"\b(?:sorgula\w*|bana soru sor\w*)\b", folded) or wants_end(rest)):
+            return rest
     if _fold(text[:len(COMMAND)]) != COMMAND:
         return None
     rest = text[len(COMMAND):]

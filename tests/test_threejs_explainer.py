@@ -485,3 +485,46 @@ def test_builtin_cross_product_does_not_replace_user_coordinates(mod):
     assert mod._cross_example_for("20 saniyelik vektör çarpımı 3B")
     assert not mod._cross_example_for("vektör çarpımı: 2 0 0 ile 0 3 0")
     assert not mod._cross_example_for("verdiğim iki vektörün vektörel çarpımını 3D çiz")
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js unavailable")
+def test_canvas_labels_fit_film_frame_without_changing_scene_state(tmp_path):
+    folder = ROOT / "agents/threejs-explainer"
+    shell = (folder / "scene_shell.html").read_text()
+    fit = shell.split("function fitSceneLabels", 1)[1].split("const fixed =", 1)[0]
+    script = tmp_path / "fit-labels.cjs"
+    script.write_text(
+        "const THREE = require(process.argv[2]);\n"
+        "const assert = require('node:assert/strict');\n"
+        f"function fitSceneLabels{fit}\n"
+        """
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(50, 1080/1920, 0.1, 100);
+camera.position.set(0, 0, 5);
+const parent = new THREE.Group();
+parent.position.set(1, 0, 0);
+parent.scale.set(2, 2, 2);
+scene.add(parent);
+const label = new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture({})}));
+label.position.set(-1.2, 1.05, 0);
+label.scale.set(0.5, 0.15, 1);
+parent.add(label);
+const ordinary = new THREE.Sprite(new THREE.SpriteMaterial());
+ordinary.position.x = 100;
+scene.add(ordinary);
+const oldPos = label.position.clone();
+const oldScale = label.scale.clone();
+const undo = fitSceneLabels(scene,camera);
+const screen = label.getWorldPosition(new THREE.Vector3()).project(camera);
+const size = label.getWorldScale(new THREE.Vector3());
+assert.ok(Math.abs(screen.x) + size.x * camera.projectionMatrix.elements[0]/10 <= 0.941);
+assert.ok(Math.abs(screen.y) + size.y * camera.projectionMatrix.elements[5]/10 <= 0.941);
+assert.equal(ordinary.position.x, 100);
+assert.equal(label.material.depthTest, false);
+undo();
+assert.ok(label.position.equals(oldPos));
+assert.ok(label.scale.equals(oldScale));
+assert.equal(label.material.depthTest, true);
+"""
+    )
+    subprocess.run(["node", str(script), str(folder / "vendor/three.cjs")], check=True)
