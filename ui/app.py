@@ -21,8 +21,9 @@ from office.config import load_agents, load_office
 from office.calendar_chat import CalendarChat
 from office.chat_continuity import ChatContinuity, small_talk_answer
 from office.chat_media import ChatMedia, ChatNotes, SCENE_POLICY, VIDEO_RESULT, artifact, _run as run_chat_media
-from office.daily_chat import DailyChat, chat_key
+from office.daily_chat import DailyChat, chat_key, _fold
 from office.executors import approval_allowed, execute
+from office.google_readonly import GoogleReadOnly
 from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
 from office.secretary import handle
 from office.sorular import azami_of, duz_soru_uyar, son_kapi
@@ -133,7 +134,7 @@ def origin_problem(method: str, headers, allowed: frozenset, *, binary=False) ->
 
 
 def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = True,
-               allowed_hosts=None) -> FastAPI:
+               allowed_hosts=None, *, google_read=None) -> FastAPI:
     office_dir = Path(office_dir)
     if load_env:
         load_dotenv(office_dir / ".env")
@@ -141,6 +142,8 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     store = Store(office_dir / office.get("db_path", "memory/office.db"))
     agents_dir = office_dir / office.get("agents_dir", "agents")
     daily = DailyChat(office_dir, agents_dir)
+    if google_read is None and (account := os.environ.get('OFFICE_GOOGLE_READ_ACCOUNT')):
+        google_read = GoogleReadOnly(account).respond
     continuity = ChatContinuity()
     calendar_chat = CalendarChat(store)
     media = ChatMedia(office_dir, agents_dir, store)
@@ -199,10 +202,37 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                             media_type="video/mp4" if section == "video" else "text/html", headers=headers)
 
     @app.post("/task")
-    def task(body: dict = Body(...)):
+    def task(request: Request, body: dict = Body(...)):
         sentence = str(body.get("sentence") or "").strip()
         if not sentence:
             raise HTTPException(400, "Boş görev")
+        if google_read is not None:
+            # This profile has live personal data. Reject reverse proxies/tunnels and non-loopback peers.
+            headers = request.headers
+            forwarded = any(k.lower().startswith(("x-forwarded-", "cf-")) or k.lower() in ("forwarded", "via")
+                            for k in headers)
+            if (forwarded or _host_name(headers.get("host", "")) not in LOCAL_HOSTS
+                    or request.client is None or request.client.host not in ("127.0.0.1", "::1")):
+                raise HTTPException(403, "Google bağlantısı yalnızca bu bilgisayarda açılabilir.")
+            if (direct := google_read(sentence)) is not None:
+                # No model, conversation log, pending action, or continuity cache receives this.
+                return JSONResponse({"task_id": uuid.uuid4().hex[:12], "text": direct, "sorular": [],
+                                     "outputs": [], "pending_approvals": [], "artifacts": [], "sensitive": True},
+                                    headers={"Cache-Control": "no-store"})
+        query = _fold(sentence)
+        if query in {"ajanlar ne var", "hangi ajanlar var", "ajanlar neler", "ajanlari listele", "kac ajanin var"}:
+            names = {
+                "course-librarian": "Ders notu arama", "inbox": "Gelen kutusu",
+                "physics-partner": "Fizik düşünme partneri", "planner": "Takvim ve plan",
+                "project-watch": "Proje takibi", "quality-gate": "Kalite kontrolü", "quota-watch": "Kota takibi",
+                "recording-notes": "Kayıttan ders notu", "subscriptions": "Abonelikler", "threejs-explainer": "3B sahne",
+                "video-editor": "Video kurgu", "week-tracker": "Haftalık teslim takibi",
+            }
+            active = load_agents(agents_dir, skipped=[])
+            text = f"{len(active)} ajan tanımlı:\n" + "\n".join(f"• {names.get(name, name)}" for name in sorted(active))
+            text += "\nBu liste, bağlı kaynakların çalıştığını doğrulamaz."
+            return {"task_id": uuid.uuid4().hex[:12], "text": text, "sorular": [], "outputs": [],
+                    "pending_approvals": [], "artifacts": []}
         started = time.monotonic()
         key = chat_key(body.get("chat_id"))
         reply = media.plan(key, body["attachment"], sentence) if body.get("attachment") else None
