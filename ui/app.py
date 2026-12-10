@@ -3,6 +3,7 @@
 import json
 import os
 import logging
+import re
 import subprocess
 import time
 import uuid
@@ -220,6 +221,12 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                                      "outputs": [], "pending_approvals": [], "artifacts": [], "sensitive": True},
                                     headers={"Cache-Control": "no-store"})
         query = _fold(sentence)
+        if re.fullmatch(r"(?:sen )?(?:hangi (?:yapay zeka|ai|model)(?:i|sin)?(?: sin| kullaniyorsun| ile calisiyorsun)?|modelin ne)", query):
+            primary = (office.get("secretary") or {}).get("model")
+            text = f"Agent Office sekreteriyim. Ana sohbet modelim: {primary}." if primary else (
+                "Agent Office sekreteriyim. Bu sürümde ana sohbet modeli belirtilmemiş.")
+            return {"task_id": uuid.uuid4().hex[:12], "text": text, "sorular": [], "outputs": [],
+                    "pending_approvals": [], "artifacts": []}
         if query in {"ajanlar ne var", "hangi ajanlar var", "ajanlar neler", "ajanlari listele", "kac ajanin var"}:
             names = {
                 "course-librarian": "Ders notu arama", "inbox": "Gelen kutusu",

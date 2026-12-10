@@ -250,6 +250,8 @@ def _gather(task: str, context: dict) -> dict[str, str]:
         mails = read_imap(env["IMAP_HOST"], env["IMAP_USER"], env["IMAP_PASSWORD"], imap_factory=factory)
     else:
         folder = context.get("inbox_dir") or env.get("INBOX_DIR")
+        if not folder and os.getenv("OFFICE_GOOGLE_READ_ACCOUNT"):
+            raise InboxError("Bu istek için canlı Gmail okuması doğrulanamadı.")
         if not folder:  # sample mails may be shown, but never as the user's own: the answer is labelled
             sample = True
             folder = _office_dir(context) / "examples" / "inbox"

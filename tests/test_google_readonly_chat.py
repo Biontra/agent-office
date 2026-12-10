@@ -94,3 +94,73 @@ def test_agenda_intent_tolerates_typing_errors_but_not_unrelated_requests(monkey
         queried.clear()
         assert bool(reader.respond(sentence)) == bool(expected), sentence
         assert queried == ([expected] if expected else [])
+
+
+def test_short_personal_source_requests_use_only_the_live_source(tmp_path, monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+    monkeypatch.delenv("COURSE_DIR", raising=False)
+    monkeypatch.delenv("OFFICE_LOCAL_READ_REPOS", raising=False)
+    monkeypatch.delenv("OFFICE_LOCAL_READ_COURSE_DIR", raising=False)
+    reader = GoogleReadOnly("owner@example.invalid")
+    seen = []
+
+    def fetch(*args):
+        seen.append(args)
+        if args[0] == "calendar":
+            assert "2026-12-11" in args[args.index("--from") + 1]
+            return {"items": []}
+        assert args[args.index("--max") + 1] == "1"
+        return {"messages": [{"subject": "Gerçek test iletisi", "from": "Test"}]}
+
+    monkeypatch.setattr(reader, "_json", fetch)
+    for request in ("takvimde ne var", "ajandamda ne var", "bugün takvimimde neler var"):
+        assert "Google Takvim" in reader.respond(request)
+    for request in ("son mailim ne", "en son gelen e-posta hangisi?"):
+        assert "Gerçek test iletisi" in reader.respond(request)
+    assert "ders" in reader.respond("matematikte zincir kuralı sayfası kaç").lower()
+    assert "bağlı değil" in reader.respond("kod repoları ne")
+    before = list(seen)
+    for request in ("takvime quiz ekle", "son mailime cevap yaz", "zincir kuralını anlat"):
+        assert reader.respond(request) is None
+    assert seen == before
+
+
+def test_model_identity_reports_effective_configured_primary_without_calling_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.delenv("OFFICE_GOOGLE_READ_ACCOUNT", raising=False)
+    (tmp_path / "office.yaml").write_text("secretary:\n  model: groq/openai/gpt-oss-120b\n")
+
+    def fail(*args, **kwargs):
+        raise AssertionError("the model is not a source for its own identity")
+
+    app = create_app(tmp_path, handler=fail, load_env=False)
+    with TestClient(app, base_url="http://localhost", client=("127.0.0.1", 50000)) as client:
+        for question in ("sen hangi ai sın", "hangi modeli kullanıyorsun?"):
+            reply = client.post("/task", json={"sentence": question}).json()
+            assert "groq/openai/gpt-oss-120b" in reply["text"]
+
+
+def test_live_sources_do_not_use_sample_inbox_or_note_catalog(tmp_path, monkeypatch):
+    from office.agent_runner import load_tools
+    from office.config import load_agents
+
+    monkeypatch.setenv("OFFICE_GOOGLE_READ_ACCOUNT", "owner@example.invalid")
+    monkeypatch.delenv("COURSE_DIR", raising=False)
+    agents = load_agents("agents", skipped=[])
+    mail = load_tools(agents["inbox"]).gather("maillerimi incele", {"env": {}, "office_dir": tmp_path})
+    notes = load_tools(agents["course-librarian"]).gather("notlardan bak", {})
+    assert mail["_skip_model"] == "1" and "canlı Gmail" in mail["_metin"]
+    assert notes["_skip_model"] == "1" and "bağlı değil" in notes["_metin"]
+
+
+def test_local_course_reads_only_connected_files(tmp_path, monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setenv("OFFICE_LOCAL_READ_COURSE_DIR", str(tmp_path))
+    (tmp_path / "Notlar.txt").write_text("Giriş\fZincir kuralı bileşke türevi içindir.\fİntegral", encoding="utf-8")
+    reply = GoogleReadOnly("owner@example.invalid").respond("notlarımda zincir kuralı hangi sayfada?")
+    assert "Notlar.txt, s. 2" in reply
+    assert "İntegral" not in reply

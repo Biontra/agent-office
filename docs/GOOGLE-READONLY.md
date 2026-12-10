@@ -23,3 +23,16 @@ returns recent subjects and senders, not a full-message generated summary.
 Calendar reads and Gmail queries cannot write into either Google account.
 The normal product's model connection and other specialist workflows are
 separate. Google may require consent again if the test authorization expires.
+
+### Local source questions
+
+In the private Google profile, short agenda and inbox questions use the
+connected account without calling a model. An unspecified agenda day means
+today in Istanbul; a singular most-recent inbox request returns one sender
+and subject, not the message body.
+
+Optional `OFFICE_LOCAL_READ_COURSE_DIR` and `OFFICE_LOCAL_READ_REPOS` supply
+local-only lookups. The first points at the selected folder of PDF or text
+notes and returns matching filenames and page numbers. The second is a
+comma-separated list of local Git roots and returns verified repository names.
+These lookups do not pass content to a model or substitute unrelated samples.

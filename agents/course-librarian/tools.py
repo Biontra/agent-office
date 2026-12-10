@@ -39,6 +39,8 @@ def unreadable(reason: str) -> dict[str, str]:
 
 
 def gather(task: str, context: dict) -> dict[str, str]:
+    if os.getenv("OFFICE_GOOGLE_READ_ACCOUNT") and not os.getenv("COURSE_DIR"):
+        return unreadable("bu istek için ders kaynağı bağlı değil")
     folder = course_dir()
     if not folder.is_dir():
         return unreadable(f"ders klasörü yok ({folder})")

@@ -9,12 +9,19 @@ import subprocess
 
 from .calendar_ics import TZ
 
-_MAIL = re.compile(r"\b(?:gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*)\b")
-_READ = re.compile(r"\b(?:ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*)\b")
-_WRITE = re.compile(r"\b(?:sil\w*|gonder\w*|iptal\w*|arsivle\w*|yanitla\w*|ekle\w*|tasi\w*)\b")
+_MAIL = re.compile(r"\b(?:gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*|e[- ]?postalarim\w*)\b")
+_READ = re.compile(r"\b(?:ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
+_WRITE = re.compile(r"\b(?:sil\w*|gonder\w*|iptal\w*|arsivle\w*|yanitla\w*|ekle\w*|tasi\w*|degistir\w*|cevap yaz\w*|paylas\w*)\b")
 
 
 _AGENDA_WORDS = frozenset("bu hafta haftaki haftanin haftalik bugun yarin ne neler var nasil takvimde takvimimde takvimim programim programda isim islerim hangi yapacagim".split())
+_CAL_NO_DATE = re.compile(r"(?:takvimde|takvimim(?:de)?|ajandam(?:da)?|programim(?:da)?) (?:ne(?:ler)? var|ne|nasil)")
+_BUSY_WEEK = re.compile(r"bu hafta(?:ki)? (?:hangi gunler? (?:doluyum|mesgulum)|hangi gun(?:ler)? (?:islerim|etkinliklerim) var)")
+_LATEST = re.compile(r"\b(?:son|en son|sonuncu)\b")
+_PLURAL_MAIL = re.compile(r"\b(?:mail(?:ler|leri)|e[- ]?posta(?:lar|lari))\w*\b")
+_REPOS = re.compile(r"(?:kod |git |yerel )?(?:repo(?:lar(?:im|i)?)?|depolarim) (?:ne(?:ler)?|hangileri|listele|goster|var mi)")
+_PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul)")
+_TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana matematikte fizikte notlarda notlarimda notumda notta ders dersin konu konusu geciyor var bir bu".split())
 _TOMORROW = re.compile(r"yarin (?:ne var|takvimde ne var|programim ne|ne isim var)")
 
 
@@ -39,9 +46,9 @@ def _agenda_period(query):
         return None
     def exact(text):
         text = " ".join({"neler": "ne", "takvimimde": "takvimde", "programda": "takvimde"}.get(w, w) for w in text.split())
-        if _WEEK_REQUEST.fullmatch(text):
+        if _WEEK_REQUEST.fullmatch(text) or _BUSY_WEEK.fullmatch(text):
             return "week"
-        if _DAY_REQUEST.fullmatch(text):
+        if _DAY_REQUEST.fullmatch(text) or _CAL_NO_DATE.fullmatch(text):
             return "today"
         if _TOMORROW.fullmatch(text):
             return "tomorrow"
@@ -137,14 +144,87 @@ class GoogleReadOnly:
                 return "Google Takvim’e ulaşamadım. Boş olduğunu varsaymadım."
         if _MAIL.search(query) and _READ.search(query):
             try:
-                data = self._json("gmail", "messages", "search", "in:inbox", "--max", "5")
+                one = bool(_LATEST.search(query) and not _PLURAL_MAIL.search(query)
+                           and not re.search(r"\b(?:[2-9]|[1-9][0-9]+)\b", query))
+                data = self._json("gmail", "messages", "search", "in:inbox", "--max", "1" if one else "5")
                 rows = data.get("messages")
                 if not isinstance(rows, list):
                     raise ValueError("message list missing")
                 lines = [f"• {_text(row.get('subject') or 'Konusuz e-posta', 130)} | {_text(row.get('from'), 110)}"
                          for row in rows]
-                return "\n".join(("Gmail · son gelenler (konu ve gönderen)",
-                                  *(lines or ["Gelen kutunda e-posta yok."])))
+                title = "Gmail · son e-posta" if one else "Gmail · son gelenler"
+                return "\n".join((title + " (konu ve gönderen)",
+                                  *(lines[:1] if one and lines else lines or ["Gelen kutunda e-posta yok."])))
             except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
                 return "Gmail’e ulaşamadım. Gelen kutunun boş olduğunu varsaymadım."
+        if _REPOS.fullmatch(query):
+            return self._repos()
+        if _PAGE.search(query):
+            return self._course_pages(query)
         return None
+
+    @staticmethod
+    def _repos():
+        configured = os.getenv("OFFICE_LOCAL_READ_REPOS", "")
+        if not configured.strip():
+            return "Yerel repo listesi bağlı değil. Örnek depo göstermiyorum."
+        names = []
+        missing = 0
+        for item in configured.split(","):
+            if not item.strip():
+                continue
+            try:
+                folder = Path(item.strip()).expanduser().resolve()
+                result = subprocess.run(
+                    ["git", "-C", str(folder), "rev-parse", "--show-toplevel"],
+                    capture_output=True, text=True, check=True, timeout=3,
+                )
+                if Path(result.stdout.strip()).resolve() != folder:
+                    raise ValueError("not repository root")
+                if folder.name not in names:
+                    names.append(folder.name)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                missing += 1
+        if not names:
+            return "Yapılandırılmış yerel repoları doğrulayamadım."
+        note = f" ({missing} kayıt doğrulanamadı.)" if missing else ""
+        return "Bu Mac’te Agent Office’e bağlı repolar: " + ", ".join(names) + "." + note
+
+    @staticmethod
+    def _course_pages(query):
+        from .daily_chat import _fold
+        from .pdf_index import _pages
+
+        configured = os.getenv("OFFICE_LOCAL_READ_COURSE_DIR", "")
+        if not configured:
+            return "Gerçek ders notu klasörü bağlı değil; sayfayı doğrulayamıyorum."
+        words = [w for w in re.findall(r"[a-z0-9]+", query) if len(w) >= 2 and w not in _TOPIC_WORDS]
+        if not words:
+            return "Hangi konuyu ders notlarında arayayım?"
+        folder = Path(configured).expanduser()
+        try:
+            files = sorted(x for x in folder.iterdir()
+                           if x.is_file() and not x.is_symlink() and x.suffix.lower() in {".pdf", ".txt"})
+        except OSError:
+            return "Ders notu klasörünü okuyamadım; sayfayı doğrulayamıyorum."
+        if not files:
+            return "Bağlı ders notu klasöründe PDF veya metin notu bulamadım."
+        phrase = re.compile(r"\b" + r"\s+".join(map(re.escape, words)) + r"\w*\b")
+        found = []
+        incomplete = len(files) > 32
+        for path in files[:32]:
+            try:
+                if path.stat().st_size > 15 * 1024**2:
+                    incomplete = True
+                    continue
+                for number, text in enumerate(_pages(path), 1):
+                    if phrase.search(_fold(text)):
+                        found.append(f"• {path.name}, s. {number}")
+                        if len(found) == 5:
+                            return "Ders notlarında ilk eşleşen sayfalar:\n" + "\n".join(found)
+            except Exception:  # broken, unreadable, or encrypted document
+                incomplete = True
+        if found:
+            return "Ders notlarında eşleşen sayfalar:\n" + "\n".join(found)
+        suffix = " Bazı dosyaları tarayamadım." if incomplete else ""
+        return "Bağlı ders notlarında bu ifadeyi bulamadım; sayfa uydurmayacağım." + suffix
