@@ -222,3 +222,72 @@ def test_subject_noun_before_notlar_does_not_become_part_of_the_phrase(tmp_path,
     (tmp_path/"Ders.txt").write_text("Giriş\fZincir kuralı bileşke fonksiyon içindir.")
     assert "Ders.txt, s. 2" in GoogleReadOnly("owner@example.invalid").respond(
         "matematik notlarımda zincir kuralı hangi sayfada")
+
+
+def test_typo_filters_and_source_terms_work_without_model(tmp_path, monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    p = tmp_path / "NEXA_Week_6_Tasks.txt"
+    p.write_text("TESLİM CUMA 11.12 · 18.00\nSUNUM PAZAR 13.12 · 19.00")
+    (tmp_path / "Ders.txt").write_text("Giriş\fZincir kuralı bileşke fonksiyon için kullanılır.")
+    monkeypatch.setenv("OFFICE_LOCAL_READ_WEEK_DIR", str(tmp_path))
+    monkeypatch.setenv("OFFICE_LOCAL_READ_COURSE_DIR", str(tmp_path))
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026,12,11))
+    g = GoogleReadOnly("owner@example.invalid")
+    monkeypatch.setattr(g, "_repos", lambda: "Yerel repo listesi")
+    def fake(*args):
+        if args[0] == "gmail":
+            assert args[args.index("--max") + 1] == "1"
+            return {"messages":[{"subject":"örnek","from":"test","body":"ASLA GÖSTERME"}]}
+        return {"items":[]}
+    monkeypatch.setattr(g, "_json", fake)
+    for query,want in [
+        ("yarın takvmde ne vr, sadce ögleden sonrayı yaz", "12.12, öğleden sonra"),
+        ("bugün takvimde ne var sadece sabahı söyle", "11.12, sabah"),
+        ("en son gelen epstayı acma, kimden gelmis ve konu ne?", "Gmail · son e-posta"),
+        ("mat notlarmda zincir kurali geçiyo mu? sayfa nosu ve dosya adi yeter", "Ders.txt, s. 2"),
+        ("bu pcde kaytlı git depolarını say, klasör adreslerini dökme", "Yerel repo listesi"),
+        ("Nexa 6. hafta sunm ne zamn, teslmden kaç gun sonra? ikisinin saatini de ayir", "2 gün sonra"),
+    ]:
+        reply = g.respond(query)
+        assert reply and want in reply and "ASLA GÖSTERME" not in reply, (query,reply)
+    assert g.respond("yarın takvmde etkinlik ekle") is None
+
+
+def test_named_missing_recording_does_not_choose_another_or_call_model(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.delenv("RECORDINGS_DIR", raising=False)
+    (tmp_path / "office.yaml").write_text("{}")
+
+    def fail(*args, **kwargs):
+        raise AssertionError("Missing recordings do not go to the model")
+
+    app = create_app(tmp_path, handler=fail, load_env=False)
+    with TestClient(app, base_url="http://localhost") as client:
+        r = client.post("/task", json={"sentence":"olmayan-ders-42.wav kaydını yazya çevir; baska bi kaydı sakın kullanma"})
+    assert r.status_code == 200
+    assert "olmayan-ders-42.wav" in r.json()["text"] and "bulamadım" in r.json()["text"]
+    assert not r.json()["artifacts"]
+
+
+def test_plain_typos_route_with_equivalent_calendar_words_and_honor_time_bounds(monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026,12,11))
+    g=GoogleReadOnly("owner@example.invalid")
+    def fake(*args):
+        if args[0]=="gmail":
+            assert args[args.index("--max") + 1]=="1"
+            return {"messages":[{"subject":"örnek","from":"test"}]}
+        def event(name,h,e):
+            return {"summary":name,"start":{"dateTime":f"2026-12-11T{h}:00:00+03:00"},"end":{"dateTime":f"2026-12-11T{e}:00:00+03:00"}}
+        return {"items":[event("Öğleden sonraki iş","14","15"),event("Akşamki iş","21","22")]}
+    monkeypatch.setattr(g,"_json",fake)
+    monkeypatch.setattr(g,"_repos",lambda:"Yerel repo listesi")
+    evening=g.respond("bugun takvmimde neler vr sadece aksami goster") or ""
+    assert "Akşamki iş" in evening and "Öğleden sonraki iş" not in evening
+    afternoon=g.respond("bugun takvmimde ne vr sadce ogleden sonrayi soyle") or ""
+    assert "Öğleden sonraki iş" in afternoon and "Akşamki iş" not in afternoon
+    assert (g.respond("en yeni epostanin gonderenini yaz icerigi acma") or "").startswith("Gmail · son e-posta")
+    assert g.respond("hangi git repolari bagli alakasiz klasorleri sayma")=="Yerel repo listesi"

@@ -84,3 +84,21 @@ def test_shorthand_expense_is_a_draft_but_prices_and_payments_are_not(tmp_path):
     ):
         assert not isinstance(tracker.respond(chat, phrase), SubscriptionDraft), phrase
     assert not tracker.path.exists()
+
+
+def test_shorthand_with_typo_and_negative_payment_clause(tmp_path):
+    from office.local_subscriptions import LocalSubscriptions, SubscriptionDraft
+    tracker=LocalSubscriptions(tmp_path)
+    chat=str(uuid4())
+    d=tracker.respond(chat,"şu aya claude için 19,95 dolar ysana, para çekme yanlız")
+    assert isinstance(d,SubscriptionDraft) and "19,95 USD" in d.text
+    assert not isinstance(tracker.respond(chat,"şu ay claude için 19 dolar para çek ve kaydet"), SubscriptionDraft)
+    assert not tracker.path.exists()
+
+
+def test_unambiguous_vendor_typo_only_produces_a_draft(tmp_path):
+    from office.local_subscriptions import LocalSubscriptions, SubscriptionDraft
+    tracker=LocalSubscriptions(tmp_path)
+    r=tracker.respond(str(uuid4()),"bu ay spotfy 59 tl giderlerime ekle")
+    assert isinstance(r,SubscriptionDraft) and "Spotify" in r.text and "59 TRY" in r.text
+    assert not tracker.path.exists()

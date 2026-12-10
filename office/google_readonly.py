@@ -12,8 +12,8 @@ import subprocess
 
 from .calendar_ics import TZ
 
-_MAIL = re.compile(r"\b(?:gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*|e[- ]?postalarim\w*)\b")
-_READ = re.compile(r"\b(?:kimden|kim gonderdi|gondereni|ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
+_MAIL = re.compile(r"\b(?:(?:en yeni|son|en son) e[- ]?posta\w*|gelen kutu\w*|gelen mail\w*|gelen e[- ]?posta\w*|son mail\w*|son e[- ]?posta\w*|maillerim\w*|e[- ]?postalarim\w*)\b")
+_READ = re.compile(r"\b(?:kimden|kim gonderdi|gonderen\w*|ozet\w*|liste\w*|goster\w*|ne var|ne gel\w*|getir\w*|ne|hangisi|nedir)\b")
 _WRITE = re.compile(r"\b(?:sil\w*|gonder\w*|iptal\w*|arsivle\w*|yanitla\w*|ekle\w*|tasi\w*|degistir\w*|cevap yaz\w*|paylas\w*)\b")
 
 
@@ -21,7 +21,7 @@ _AGENDA_WORDS = frozenset("bu hafta haftaki haftanin haftalik bugun yarin ne nel
 _CAL_NO_DATE = re.compile(r"(?:takvimde|takvimim(?:de)?|ajandam(?:da)?|programim(?:da)?) (?:ne(?:ler)? var|ne|nasil)")
 _WEEK_PLAN = re.compile(r"(?:bu hafta(?:ki)?|haftalik|bu haftanin) (?:planim|programim|ajandam|takvimim) (?:ne(?:ler var)?|nasil(?: gorunuyor)?)")
 _BUSY_WEEK = re.compile(r"bu hafta(?:ki)? (?:hangi gunler? (?:doluyum|mesgulum)|hangi gun(?:ler)? (?:islerim|etkinliklerim) var)")
-_LATEST = re.compile(r"\b(?:son|en son|sonuncu)\b")
+_LATEST = re.compile(r"\b(?:son|en son|en yeni|sonuncu)\b")
 _PLURAL_MAIL = re.compile(r"\b(?:mail(?:ler|leri)|e[- ]?posta(?:lar|lari))\w*\b")
 _REPOS = re.compile(r"(?:kod |git |yerel )?(?:repo(?:lar(?:im|i)?)?|depolarim) (?:ne(?:ler)?|hangileri|listele|goster|var mi)")
 _REPO_INVENTORY = re.compile(
@@ -34,9 +34,37 @@ _DAY_PART = re.compile(
 _WEEK_SOURCE = re.compile(r"\b(?:nexa|fellowship|hafta\s+\d{1,2})\b")
 _WEEK_INFO = re.compile(r"\b(?:teslim\w*|sunum\w*|sahne\w*)\b")
 _WEEK_QUESTION = re.compile(r"\b(?:ne zaman|hangi\s+(?:tarih\w*|gun\w*)|saat\w*|ayni gun|kac gun|ne)\b")
-_PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul)")
-_TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana matematik matematikte fizik fizikte notlarda notlarimda notumda notta ders dersin konu konusu geciyor var bir bu".split())
+_PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul|sayfa (?:nosu|numarasi))")
+_TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana mat matematik matematikte fizik fizikte notlarda notlarimda notlarmda notumda notta ders dersin konu konusu geciyor var bir bu".split())
 _TOMORROW = re.compile(r"yarin (?:ne var|takvimde ne var|programim ne|ne isim var)")
+
+
+_READ_SPELLINGS = {
+    "sadce": "sadece", "epsta": "eposta", "epstayi": "epostayi",
+    "sunm": "sunum", "teslm": "teslim", "teslmden": "teslimden", "zamn": "zaman",
+    "kaytli": "kayitli", "pcde": "bilgisayarda",
+}
+_DAY_CLAUSE = re.compile(
+    r"[,;.!? ]+(?:sadece |yalnizca )?(ogleden sonra|sabah|aksam)(?:yi|yu|i|u)?"
+    r"(?: (?:yaz|say|soyle|goster|ne var))?$"
+)
+_REPO_LIST = re.compile(
+    r"(?:(?:bu |su )?(?:bilgisayarda|mac'te) )?(?:kayitli |bagli )?(?:yerel )?git "
+    r"(?:depolari(?:ni)?|repolari(?:ni)?) (?:say|listele)(?:[, ]+(?:klasor |dosya )?"
+    r"(?:adreslerini|yollarini) (?:dokme|yazma|gosterme))?"
+)
+
+
+def _read_spelling(query):
+    # Fix only a limited vocabulary of read-only nouns and modifiers.
+    return re.sub(r"\b[a-z]+\b", lambda m: _READ_SPELLINGS.get(m[0], m[0]), query)
+
+
+def _agenda_selection(query):
+    part = _DAY_CLAUSE.search(query)
+    if part and (period := _agenda_period(query[:part.start()].strip(" ,;.!?"))):
+        return period, part[1]
+    return _agenda_period(query), None
 
 
 def _one_edit(word, goal):
@@ -78,10 +106,11 @@ def _agenda_period(query):
         if word in _AGENDA_WORDS:
             fixed.append(word)
             continue
-        candidates = [w for w in _AGENDA_WORDS if len(word) >= 2 and _one_edit(word, w)]
+        candidates = {"takvimde" if w == "takvimimde" else w for w in _AGENDA_WORDS
+                      if len(word) >= 2 and _one_edit(word, w)}
         if len(candidates) != 1:
             return None
-        fixed.append(candidates[0])
+        fixed.append(candidates.pop())
     if not any(word.startswith(("takvim", "program")) for word in fixed):
         return None
     return exact(" ".join(fixed))
@@ -117,8 +146,8 @@ class GoogleReadOnly:
 
         if not key:
             return self.respond(sentence)
-        q = _fold(sentence)
-        period = _agenda_period(q)
+        q = _read_spelling(_fold(sentence))
+        period, _ = _agenda_selection(q)
         part = _DAY_PART.fullmatch(q)
         with self._agenda_lock:
             previous = self._agenda_tabs.pop(key, None)
@@ -156,11 +185,12 @@ class GoogleReadOnly:
     def respond(self, sentence, *, calendar_day=None, day_part=None):
         from .daily_chat import _fold, istanbul_today
 
-        query = _fold(sentence)
-        if _WRITE.search(re.sub(r"\bkim gonderdi\b", "", query)):
+        query = _read_spelling(_fold(sentence))
+        if _WRITE.search(re.sub(r"\b(?:kim gonderdi|gonderen\w*)\b", "", query)):
             return None
-        period = _agenda_period(query)
+        period, explicit_part = _agenda_selection(query)
         if period or calendar_day is not None:
+            day_part = day_part or explicit_part
             week = period == "week"
             first = istanbul_today()
             first = first - timedelta(days=first.weekday()) if week else first + timedelta(days=int(period == "tomorrow"))
@@ -181,17 +211,18 @@ class GoogleReadOnly:
                     if when is None:
                         continue
                     if day_part:
-                        lo, hi = {"sabah": (0, 12), "ogleden sonra": (12, 24), "aksam": (18, 24)}[day_part]
-                        if when >= start + timedelta(hours=hi) or (end or when) < start + timedelta(hours=lo):
+                        day_start = datetime.combine(when.date(), time.min, TZ) if week else start
+                        lo, hi = {"sabah": (0, 12), "ogleden sonra": (12, 18), "aksam": (18, 24)}[day_part]
+                        if when >= day_start + timedelta(hours=hi) or (end or when) < day_start + timedelta(hours=lo):
                             continue
-                        if end and end == start + timedelta(hours=lo) and when < end:
+                        if end and end == day_start + timedelta(hours=lo) and when < end:
                             continue
                     period = "tüm gün" if row["start"].get("date") else (
                         when.strftime("%H:%M") + (f"–{end:%H:%M}" if end and end > when else ""))
                     items.append((when, f"• {when:%d.%m} {period} {_text(row.get('summary') or 'Başlıksız etkinlik', 140)}"))
                 title = f"Google Takvim · {start:%d.%m}–{stop - timedelta(days=1):%d.%m}"
                 if day_part:
-                    title = f"Google Takvim · {start:%d.%m}, " + {
+                    title = (title if week else f"Google Takvim · {start:%d.%m}") + ", " + {
                         "sabah": "sabah", "ogleden sonra": "öğleden sonra", "aksam": "akşam"}[day_part]
                 empty = ("İlk 24 etkinlik arasında eşleşme yok." if data.get("nextPageToken")
                          else "Bu saatlerde ana takviminde etkinlik yok." if day_part
@@ -219,7 +250,8 @@ class GoogleReadOnly:
                 return "Gmail’e ulaşamadım. Gelen kutunun boş olduğunu varsaymadım."
         if _WEEK_SOURCE.search(query) and _WEEK_INFO.search(query) and _WEEK_QUESTION.search(query):
             return self._week_sheet(query)
-        if _REPOS.fullmatch(query) or _REPO_INVENTORY.fullmatch(query):
+        repo_query = re.sub(r"[,; ]+(?:alakasiz |ilgisiz |baska )?(?:klasorleri|klasor adreslerini) (?:sayma|gosterme|dokme)$", "", query)
+        if _REPOS.fullmatch(repo_query) or _REPO_INVENTORY.fullmatch(repo_query) or _REPO_LIST.fullmatch(repo_query):
             return self._repos()
         if _PAGE.search(query):
             return self._course_pages(query)
@@ -234,14 +266,14 @@ class GoogleReadOnly:
         folder = os.getenv("OFFICE_LOCAL_READ_WEEK_DIR")
         if not folder:
             return "NEXA görev belgesi bağlı değil; teslim veya sunum tarihi uydurmayacağım."
-        wanted = re.search(r"\b(?:hafta|week)\s+(\d{1,2})\b", query)
+        wanted = re.search(r"\b(?:(?:hafta|week)\s+(\d{1,2})|(\d{1,2})\.?(?:\s+(?:hafta|week)))\b", query)
         today = istanbul_today()
         try:
             root = Path(__file__).resolve().parent.parent
             worker = load_tools(load_agents(root / "agents")["week-tracker"])
             sources = worker.find_task_files(Path(folder).expanduser())
             if wanted:
-                sources = [p for p in sources if worker._week_number(p) == int(wanted[1])]
+                sources = [p for p in sources if worker._week_number(p) == int(wanted[1] or wanted[2])]
             if not sources:
                 return "İstenen haftaya ait görev belgesini bağlı klasörde bulamadım."
             dates = worker.extract_deadlines(worker.read_task_file(sources[0]), today.year)
@@ -267,6 +299,10 @@ class GoogleReadOnly:
             stamp = (datetime.fromisoformat(row["date"]).strftime("%d.%m") +
                      (f" saat {row['time']}" if row["time"] else "; saat belirtilmemiş")) if row else "belgede doğrulanamadı"
             lines.append(f"• {label.capitalize()}: {stamp}")
+        if re.search(r"\bkac gun\s+sonra\b", query) and {"teslim", "sunum"} <= matches.keys():
+            gap = (datetime.fromisoformat(matches["sunum"]["date"]) -
+                   datetime.fromisoformat(matches["teslim"]["date"])).days
+            lines.append(f"Sunum teslimden {abs(gap)} gün " + ("sonra." if gap > 0 else "önce." if gap < 0 else "farkla, aynı gün."))
         if "ayni gun" in query and {"teslim", "sunum"} <= matches.keys():
             lines.append("İkisi aynı gün." if matches["teslim"]["date"] == matches["sunum"]["date"]
                          else "Teslim ve sunum farklı günlerde.")
@@ -307,6 +343,8 @@ class GoogleReadOnly:
         configured = os.getenv("OFFICE_LOCAL_READ_COURSE_DIR", "")
         if not configured:
             return "Gerçek ders notu klasörü bağlı değil; sayfayı doğrulayamıyorum."
+        # A source check plus an output-format clause should search the topic, not the output instructions.
+        query = re.split(r"\b(?:geciyor|geciyo|var) mu\b", query, maxsplit=1)[0]
         words = [w for w in re.findall(r"[a-z0-9]+", query) if len(w) >= 2 and w not in _TOPIC_WORDS]
         if not words:
             return "Hangi konuyu ders notlarında arayayım?"

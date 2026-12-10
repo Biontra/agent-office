@@ -346,3 +346,12 @@ def test_natural_explicit_physics_partner_prefix_only():
     assert command_rest("Fizik düşünme partneri: bu gözlemi sorgula") == "bu gözlemi sorgula"
     assert command_rest("fizik partneri, fikrimi sorgula") == "fikrimi sorgula"
     assert command_rest("fizik partneri nedir?") is None
+
+
+def test_question_mislabeled_as_claim_does_not_replace_user_statement(mod):
+    first = "Top surtunme olmasa da bir sure sonra durur bence."
+    state = mod.apply_turn(mod.new_state("hareket"), turn(iddia_mi=True), first)
+    state = mod.apply_turn(state, turn(iddia_mi=True),
+                           "peki aralrı eşit 3 çizgiyle neyi kıyaslaym? tek soru sor")
+    assert f"Kendi cümlenle iddian: {first}" in mod.closing_card(state)
+    assert len(state["iddia"]) == 1

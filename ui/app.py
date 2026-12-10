@@ -45,6 +45,7 @@ _INVENTORY = re.compile(
     r"(?:(?:sende|elinde|ofiste) )?(?:(?:hangi|kac) (?:ajan|uzman)(?:lar|in|larin)?(?: var)?"
     r"|(?:ajan|uzman)(?:lar)?(?:in|i|ini)? (?:ne(?:ler)?(?: var)?|hangileri|listele|say(?:ar misin|sana)?|goster(?:ir misin|sene)?))"
 )
+_NAMED_AUDIO = re.compile(r"(?<![\w/\\])([\w.-]{1,100}\.(?:wav|mp3|m4a|aac|flac|ogg))\b", re.I)
 _WHY = re.compile(r"(?:peki )?(?:neden|niye)(?: (?:ya|boyle|olmadi|calismadi))?")
 
 
@@ -287,6 +288,11 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                            explanation="Liste sadece yapılandırılmış ajanları gösteriyor. "
                                        "Bir ajanın gerçek veriyle çalıştığını görmek için ona bir iş vermek gerekiyor.")
             return result
+        if (not os.environ.get("RECORDINGS_DIR") and
+                (named_audio := _NAMED_AUDIO.search(sentence)) and
+                re.search(r"\b(?:cevir\w*|ozetle\w*|desifre\w*|not cikar\w*)\b", query)):
+            continuity.clear(key)
+            return _quick_reply(f"{named_audio[1]} dosyasını bağlı kayıtlarda bulamadım. Başka kayıt kullanmadım.")
         if not body.get("attachment") and needs_video(sentence):
             continuity.clear(key)
             return _quick_reply("Önce Video ekle ile dosyayı seç. Video yüklenmeden kesim yapmadım.")

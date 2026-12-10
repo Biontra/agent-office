@@ -100,7 +100,7 @@ def check_turn(turn: dict, sources: dict[str, str]) -> list[str]:
 
 def apply_turn(state: dict, turn: dict, sentence: str) -> dict:
     new = json.loads(json.dumps(state))
-    if turn.get("iddia_mi") is True:
+    if turn.get("iddia_mi") is True and "?" not in sentence:
         new["iddia"].append({"metin": sentence, "ts": _now()})  # The user's words, never the model's
     ev = turn.get("degerlendirme")
     if isinstance(ev, dict) and ev.get("durum") in STATUSES:

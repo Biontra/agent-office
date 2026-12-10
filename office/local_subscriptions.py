@@ -11,6 +11,7 @@ from threading import Lock
 from time import monotonic
 
 from .daily_chat import _fold, istanbul_today
+from .google_readonly import _one_edit
 
 _VENDORS = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
             "github copilot": "GitHub Copilot", "cursor": "Cursor", "netflix": "Netflix",
@@ -20,7 +21,7 @@ _AMOUNT = re.compile(rf"(?<![\w.,+$−-])(?:\$[ ]*(?P<prefix>{_NUM})(?![\d,.])"
                      rf"|(?P<value>{_NUM})\s*(?P<unit>dolar|usd|tl|try|eur|euro|\$)(?!\w))")
 _SUB = r"(?:abon[e]?lik|abonel[iğg])\w*"
 _READ = re.compile(rf"(?=.*\b{_SUB}\b)(?=.*\b(?:durumda|nasil|listele|goster|gosterir misin|ne|kac|harcadim|verdim|ozetle)\b)")
-_MONTH = re.compile(r"\bbu ay(?:a|in)?\b")
+_MONTH = re.compile(r"\b(?:bu|su) ay(?:a|in)?\b")
 _PAID = re.compile(r"\b(?:odedim|verdim|harcadim)\b")
 _WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle|yaz)(?:r misin|ar misin|er misin|sana|sene)?[.!?]*$")
 _OTHER_ACTION = re.compile(r"\b(?:gonder\w*|iptal\w*|sil\w*|odeme\w* yap|satin al\w*|para aktar\w*|degistir\w*)\b")
@@ -98,9 +99,17 @@ class LocalSubscriptions:
                 return "Bu harcama zaten kayıtlı; ikinci kez eklemedim."
             return f"Kaydettim: {vendor}, {_amount(cents)} {currency} ({period}). Ödeme yapmadım."
 
+        # A negative payment instruction is compatible with drafting a record, never with taking payment.
+        q = re.sub(r"[,;]?\s+para cekme(?:\s+(?:yalniz|yanliz))?\s*$", "", q)
+        q = re.sub(r"\bysana$", "yazsana", q)
         write = _WRITE.search(q)
         amounts = list(_AMOUNT.finditer(q)) if write else []
         vendors = [(raw, name) for raw, name in _VENDORS.items() if re.search(rf"\b{re.escape(raw)}\b", q)] if write else []
+        if not vendors and write and len(amounts) == 1 and _MONTH.search(q):
+            close = {(word, name) for word in re.findall(r"[a-z]{5,}", q)
+                     for raw, name in _VENDORS.items() if " " not in raw and _one_edit(word, raw)}
+            if len(close) == 1:
+                vendors = list(close)  # Only a draft; the corrected vendor is shown before approval.
         shorthand = _short_expense(q, write, amounts, vendors)
         if not re.search(rf"\b{_SUB}\b", q) and not shorthand:
             return None
