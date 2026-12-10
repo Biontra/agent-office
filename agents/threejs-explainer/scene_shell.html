@@ -43,6 +43,25 @@ function fit() {
 }
 addEventListener("resize", fit); fit();
 
+// Generated labels use small 2D canvas textures. Fit centered text to
+// its actual texture before Three.js draws it; WebGL and layout stay unchanged.
+const sceneLabel2d = window.CanvasRenderingContext2D?.prototype;
+if (sceneLabel2d) {
+  const originalSceneFillText = sceneLabel2d.fillText;
+  sceneLabel2d.fillText = function (text, x, y, maxWidth) {
+    if (this.textAlign === "center" && Number.isFinite(x) && this.canvas) {
+      const availableWidth = 2 * Math.min(x, this.canvas.width - x) - 12;
+      if (availableWidth > 0) {
+        const width = Number.isFinite(maxWidth) && maxWidth > 0
+          ? Math.min(maxWidth, availableWidth) : availableWidth;
+        return originalSceneFillText.call(this, text, x, y, width);
+      }
+    }
+    return maxWidth === undefined ? originalSceneFillText.call(this, text, x, y)
+      : originalSceneFillText.call(this, text, x, y, maxWidth);
+  };
+}
+
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
 renderer.setSize(1080, 1920, false);
 const scene = new THREE.Scene();

@@ -76,3 +76,51 @@ def test_no_attachment_requests_a_real_file_instead_of_claiming_an_edit(tmp_path
         for text in ("bu videonun başından 2 saniyeyi at ama video yüklemedim", "klibin sonundan 4 saniye kes"):
             r = c.post("/task", json={"sentence": text}).json()
             assert "Video ekle" in r["text"] and not r["pending_approvals"] and not r["artifacts"]
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg unavailable")
+def test_interior_cut_and_keep_range_generate_different_mp4s(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    (tmp_path / "office.yaml").write_text("{}")
+    src = tmp_path / "source.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=96x96:r=20:d=6",
+                    "-c:v", "libx264", str(src)], check=True)
+    original = src.read_bytes()
+    def no_model(*args, **kwargs):
+        raise AssertionError("range edit must use real source, not the model")
+    with TestClient(create_app(tmp_path, handler=no_model, load_env=False), base_url="http://localhost") as c:
+        key = str(uuid4())
+        ticket = c.post("/chat/upload", params={"chat_id": key, "name": src.name}, content=original,
+                        headers={"Origin": "http://localhost", "Content-Type": "application/octet-stream"}).json()["id"]
+        def ask(q):
+            return c.post("/task", json={"sentence": q, "attachment": ticket, "chat_id": key}).json()
+        for q in ("2 ile 4 saniye arasını kesme", "8 ile 10 saniye arasını kes",
+                  "2 ile 4 saniye arası kalsın ama orayı kes"):
+            assert not ask(q)["pending_approvals"], q
+        for q, expected, span in (
+            ("ortadaki 2 saniyeyi cikar 2 ile 4 arasi yanlari birlestir orijinal kalsin", 4, "2.00–4.00"),
+            ("bu 6 snlik klibin 2 ile 5 sn arasi kalsin geri kalanini cikar orjinale dokunma", 3, "5.00–6.00"),
+        ):
+            plan = ask(q)
+            assert len(plan["pending_approvals"]) == 1 and span in plan["text"]
+            aid = plan["pending_approvals"][0]
+            done = c.post(f"/approvals/{aid}", json={"approved": True}).json()
+            result = c.get(done["artifact"]["url"])
+            assert result.status_code == 200
+            target = tmp_path / f"{expected}.mp4"
+            target.write_bytes(result.content)
+            seconds = float(subprocess.check_output(["ffprobe", "-v", "error", "-show_entries",
+                                                     "format=duration", "-of", "csv=p=0", str(target)]))
+            assert abs(seconds - expected) < .1
+            assert src.read_bytes() == original
+
+
+def test_audio_question_explains_actual_input_instead_of_claiming_upload(tmp_path, monkeypatch):
+    monkeypatch.setenv("OFFICE_SCHEDULER", "0")
+    monkeypatch.delenv("RECORDINGS_DIR", raising=False)
+    (tmp_path / "office.yaml").write_text("{}")
+    def no_model(*args, **kwargs):
+        raise AssertionError("UI capability must not depend on the model")
+    with TestClient(create_app(tmp_path, handler=no_model, load_env=False), base_url="http://localhost") as c:
+        r = c.post("/task", json={"sentence": "ders kaydi nereye yukleniyo burda ozetlemek icin"}).json()
+        assert "ses dosyası yükleme alanı yok" in r["text"] and "metin" in r["text"]

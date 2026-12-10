@@ -26,6 +26,10 @@ _EDGE = re.compile(r"\b(ilk|son)\s+(\d{1,3}(?:[.,]\d{1,2})?|" +
 _EDIT = re.compile(r"\b(?:kes(?:iver(?:sene)?|sene|er|ebilir)?|"
                    r"(?:kirp|at)(?:iver(?:sene)?|sana|ar|abilir)?|"
                    r"cikar(?:iver(?:sene)?|sana|ir|abilir)?|temizle(?:sene|r|yebilir)?)\b")
+_RANGE = re.compile(r"\b(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:ile|[-–])\s*"
+                    r"(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:(?:sn|saniye)\s+)?(?:arasi|arasini|arasinda)\b")
+_KEEP_RANGE = re.compile(r"^\s*(?:kalsin|tut|birak)\b")
+_REST = re.compile(r"\b(?:geri kalanini|kalan kisimlari|disini|gerisini)\b")
 _NO_EDIT = re.compile(r"\b(?:(?:kes(?:iver)?|kirp|cikar|at)(?:m[ae])\w*|dokunma\w*|"
                       r"sadece\s+(?:olc|analiz|raporla))\b")
 
@@ -179,13 +183,27 @@ class ChatMedia:
         spec = load_agents(self.agents_dir, skipped=[]).get("video-editor")
         words = sentence.casefold().replace("i\u0307", "i").translate(_TR_FOLD)
         edge = _EDGE.search(words)
+        ranges = list(_RANGE.finditer(words))
+        interval = ranges[0] if len(ranges) == 1 else None
         editing = bool(_EDIT.search(words))
-        # Preserving the original is compatible with requesting a new cut.
-        safeguards = re.sub(r"\b(?:orijinale|kaynak dosyaya) dokunma\b", "", words) if edge and editing else words
+        keep = bool(interval and _KEEP_RANGE.search(words[interval.end():]))
+        # This is about what happens to the source file, not whether a copy may be cut.
+        safeguards = re.sub(r"\b(?:orijinale|orjinale|kaynak dosyaya) dokunma\b", "", words)
         analysis_only = bool(_NO_EDIT.search(safeguards))
         if analysis_only:
             return reply(f"{name}: {duration:.2f} saniye. Video değiştirilmedi.")
-        if editing and edge:
+        if len(ranges) > 1 or (edge and interval):
+            return reply("Birden fazla kesim tarifi var. Önce tek aralığı netleştirelim; videoyu değiştirmedim.")
+        if interval and (editing or keep):
+            if keep and editing and not _REST.search(words[interval.end():]):
+                return reply("Bu aralık hem kalsın hem kesilsin dedin. Hangisi olsun? Videoyu değiştirmedim.")
+            a, b = (float(value.replace(",", ".")) for value in interval.groups())
+            if not 0 <= a < b <= duration or (not keep and a == 0 and b == duration):
+                return reply(f"Bu klip {duration:.2f} saniye. Klip içinde geçerli bir aralık yaz; videoyu değiştirmedim.")
+            cuts = [(start, stop) for start, stop in ((0, a), (b, duration)) if start < stop] if keep else [(a, b)]
+            if not cuts:
+                return reply("Seçtiğin aralık zaten klibin tamamı. Videoyu değiştirmedim.")
+        elif editing and edge:
             n = _SECONDS[edge[2]] if edge[2] in _SECONDS else float(edge[2].replace(",", "."))
             if not math.isfinite(n) or not 0 < n < duration:
                 return reply(f"Klip {duration:.2f} saniye. Bundan kısa bir kesme süresi yaz.")
