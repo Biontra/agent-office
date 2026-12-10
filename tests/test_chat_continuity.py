@@ -130,7 +130,7 @@ def test_agent_inventory_and_why_do_not_call_a_model(tmp_path, monkeypatch):
 
     with TestClient(create_app(root, handler=handler, load_env=False), base_url="http://localhost") as c:
         chat = str(uuid4())
-        for phrase in ("ajan ne var", "elinde hangi ajanlar var?", "ajanlarını say", "kaç ajanın var?"):
+        for phrase in ("ajan ne var", "ajanları sayar mısın?", "elinde hangi ajanlar var?", "ajanlarını say", "kaç ajanın var?"):
             result = c.post("/task", json={"sentence":phrase,"chat_id":chat}).json()
             assert "3 ajan" in result["text"] and "Video kurgu" in result["text"]
             assert not result["outputs"]

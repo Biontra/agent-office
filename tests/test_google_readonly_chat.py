@@ -167,3 +167,37 @@ def test_local_course_reads_only_connected_files(tmp_path, monkeypatch):
     reply = GoogleReadOnly("owner@example.invalid").respond("notlarımda zincir kuralı hangi sayfada?")
     assert "Notlar.txt, s. 2" in reply
     assert "İntegral" not in reply
+
+
+def test_afternoon_followup_reuses_date_not_private_event_text(monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+    g = GoogleReadOnly("owner@example.invalid")
+    seen = []
+
+    def fake(*args):
+        seen.append(args[args.index("--from") + 1])
+        def event(label, h, e):
+            return {"summary":label, "start":{"dateTime":f"2026-12-12T{h}:00:00+03:00"},
+                    "end":{"dateTime":f"2026-12-12T{e}:00:00+03:00"}}
+        return {"items": [event("Sabah etkinliği", "09", "10"), event("Öğleden sonraki etkinlik", "14", "15")]}
+
+    monkeypatch.setattr(g, "_json", fake)
+    assert "Sabah etkinliği" in g.respond_chat("one", "yarın takvimimde neler var")
+    assert g.respond_chat("two", "peki öğleden sonra") is None
+    follow = g.respond_chat("one", "peki öğleden sonra")
+    assert "öğleden sonra" in follow and "Sabah etkinliği" not in follow
+    assert "Öğleden sonraki etkinlik" in follow and all(t.startswith("2026-12-12") for t in seen)
+    assert g.respond_chat("one", "farklı bir konu") is None
+    assert g.respond_chat("one", "peki öğleden sonra") is None
+
+
+def test_local_repo_inventory_variations_do_not_run_a_model(monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+    g = GoogleReadOnly("owner@example.invalid")
+    monkeypatch.setattr(g, "_repos", lambda: "Gerçek yerel repo listesi")
+    for q in ("hangi repolar bağlı", "şu mac'te hangi repolar bağlı", "yerel git depolarını listele"):
+        assert g.respond(q) == "Gerçek yerel repo listesi"
+    assert g.respond("bu repoyu sil") is None

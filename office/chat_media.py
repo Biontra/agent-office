@@ -29,6 +29,13 @@ _EDIT = re.compile(r"\b(?:kes(?:iver(?:sene)?|sene|er|ebilir)?|"
 _NO_EDIT = re.compile(r"\b(?:(?:kes(?:iver)?|kirp|cikar|at)(?:m[ae])\w*|dokunma\w*|"
                       r"sadece\s+(?:olc|analiz|raporla))\b")
 
+
+def needs_video(sentence):
+    q = sentence.casefold().replace("i\u0307", "i").translate(_TR_FOLD)
+    return bool(re.search(r"\b(?:video|kli[pb])\w*\b", q) and _EDIT.search(q)
+                and re.search(r"\b(?:saniye\w*|sn|basindan|sonundan)\b", q))
+
+
 VIDEO_RESULT = re.compile(r"^kurgu hazır: outbox/video/([^/\\]+\.mp4)$")
 SCENE_POLICY = ("sandbox allow-scripts; default-src 'none'; "
                 "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.180.0/ "
@@ -173,7 +180,9 @@ class ChatMedia:
         words = sentence.casefold().replace("i\u0307", "i").translate(_TR_FOLD)
         edge = _EDGE.search(words)
         editing = bool(_EDIT.search(words))
-        analysis_only = bool(_NO_EDIT.search(words))
+        # Preserving the original is compatible with requesting a new cut.
+        safeguards = re.sub(r"\b(?:orijinale|kaynak dosyaya) dokunma\b", "", words) if edge and editing else words
+        analysis_only = bool(_NO_EDIT.search(safeguards))
         if analysis_only:
             return reply(f"{name}: {duration:.2f} saniye. Video değiştirilmedi.")
         if editing and edge:

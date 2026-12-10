@@ -1,5 +1,8 @@
 """Mac-only Google Workspace reads. No secrets, prompts, writes, or stored results."""
+from collections import OrderedDict
 from datetime import datetime, time, timedelta
+from threading import Lock
+from time import monotonic
 import json
 import os
 from pathlib import Path
@@ -21,6 +24,13 @@ _BUSY_WEEK = re.compile(r"bu hafta(?:ki)? (?:hangi gunler? (?:doluyum|mesgulum)|
 _LATEST = re.compile(r"\b(?:son|en son|sonuncu)\b")
 _PLURAL_MAIL = re.compile(r"\b(?:mail(?:ler|leri)|e[- ]?posta(?:lar|lari))\w*\b")
 _REPOS = re.compile(r"(?:kod |git |yerel )?(?:repo(?:lar(?:im|i)?)?|depolarim) (?:ne(?:ler)?|hangileri|listele|goster|var mi)")
+_REPO_INVENTORY = re.compile(
+    r"(?:(?:su |bu )?(?:mac[ '’]?te|bilgisayarda) )?(?:hangi )?(?:yerel )?(?:git )?"
+    r"(?:repolar(?:im|i)?|depolar(?:im|ini)?) (?:bagli|listele|goster|hangileri|neler var)"
+)
+_DAY_PART = re.compile(
+    r"(?:peki )?(ogleden sonra|sabah|aksam)(?: (?:ne(?:ler)? var|peki|nasil|bos muyum))?"
+)
 _PAGE = re.compile(r"(?:hangi sayfa(?:da)?|sayfa(?:si)? kac|kacinci sayfada|sayfasini bul)")
 _TOPIC_WORDS = frozenset("hangi sayfa sayfada sayfasi kac kacinci sayfasini bul bana matematikte fizikte notlarda notlarimda notumda notta ders dersin konu konusu geciyor var bir bu".split())
 _TOMORROW = re.compile(r"yarin (?:ne var|takvimde ne var|programim ne|ne isim var)")
@@ -91,6 +101,39 @@ def _stamp(value):
 class GoogleReadOnly:
     def __init__(self, account):
         self.account = account
+        self._agenda_tabs = OrderedDict()
+        self._agenda_lock = Lock()
+
+    def clear_chat(self, key):
+        if key:
+            with self._agenda_lock:
+                self._agenda_tabs.pop(key, None)
+
+    def respond_chat(self, key, sentence):
+        from .daily_chat import _fold, istanbul_today
+
+        if not key:
+            return self.respond(sentence)
+        q = _fold(sentence)
+        period = _agenda_period(q)
+        part = _DAY_PART.fullmatch(q)
+        with self._agenda_lock:
+            previous = self._agenda_tabs.pop(key, None)
+            if period:
+                anchor = istanbul_today()
+                first = anchor + timedelta(days=int(period == "tomorrow"))
+                self._agenda_tabs[key] = (monotonic(), period, first)
+            elif part and previous and monotonic() - previous[0] < 900:
+                self._agenda_tabs[key] = previous
+            while len(self._agenda_tabs) > 128:
+                self._agenda_tabs.popitem(last=False)
+        if period:
+            return self.respond(sentence)
+        if part and previous and monotonic() - previous[0] < 900:
+            if previous[1] == "week":
+                return "Bu haftanın hangi günü için bakayım?"
+            return self.respond(sentence, calendar_day=previous[2], day_part=part[1])
+        return self.respond(sentence)
 
     def _json(self, *args):
         command = shutil.which("gog")
@@ -107,17 +150,18 @@ class GoogleReadOnly:
             raise ValueError("unexpected Google response")
         return payload
 
-    def respond(self, sentence):
+    def respond(self, sentence, *, calendar_day=None, day_part=None):
         from .daily_chat import _fold, istanbul_today
 
         query = _fold(sentence)
         if _WRITE.search(query):
             return None
-        if period := _agenda_period(query):
+        period = _agenda_period(query)
+        if period or calendar_day is not None:
             week = period == "week"
             first = istanbul_today()
             first = first - timedelta(days=first.weekday()) if week else first + timedelta(days=int(period == "tomorrow"))
-            start = datetime.combine(first, time.min, TZ)
+            start = datetime.combine(calendar_day or first, time.min, TZ)
             stop = start + timedelta(days=7 if week else 1)
             try:
                 data = self._json("calendar", "events", "primary", "--from", start.isoformat(),
@@ -133,11 +177,23 @@ class GoogleReadOnly:
                     when, end = _stamp(row.get("start")), _stamp(row.get("end"))
                     if when is None:
                         continue
+                    if day_part:
+                        lo, hi = {"sabah": (0, 12), "ogleden sonra": (12, 24), "aksam": (18, 24)}[day_part]
+                        if when >= start + timedelta(hours=hi) or (end or when) < start + timedelta(hours=lo):
+                            continue
+                        if end and end == start + timedelta(hours=lo) and when < end:
+                            continue
                     period = "tüm gün" if row["start"].get("date") else (
                         when.strftime("%H:%M") + (f"–{end:%H:%M}" if end and end > when else ""))
                     items.append((when, f"• {when:%d.%m} {period} {_text(row.get('summary') or 'Başlıksız etkinlik', 140)}"))
                 title = f"Google Takvim · {start:%d.%m}–{stop - timedelta(days=1):%d.%m}"
-                lines = [s for _, s in sorted(items)] or ["Bu tarihlerde ana takviminde etkinlik yok."]
+                if day_part:
+                    title = f"Google Takvim · {start:%d.%m}, " + {
+                        "sabah": "sabah", "ogleden sonra": "öğleden sonra", "aksam": "akşam"}[day_part]
+                empty = ("İlk 24 etkinlik arasında eşleşme yok." if data.get("nextPageToken")
+                         else "Bu saatlerde ana takviminde etkinlik yok." if day_part
+                         else "Bu tarihlerde ana takviminde etkinlik yok.")
+                lines = [s for _, s in sorted(items)] or [empty]
                 if data.get("nextPageToken"):
                     lines.append("Daha fazla etkinlik var; ilk 24’ü gösterdim.")
                 return "\n".join((title, *lines))
@@ -158,7 +214,7 @@ class GoogleReadOnly:
                                   *(lines[:1] if one and lines else lines or ["Gelen kutunda e-posta yok."])))
             except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
                 return "Gmail’e ulaşamadım. Gelen kutunun boş olduğunu varsaymadım."
-        if _REPOS.fullmatch(query):
+        if _REPOS.fullmatch(query) or _REPO_INVENTORY.fullmatch(query):
             return self._repos()
         if _PAGE.search(query):
             return self._course_pages(query)

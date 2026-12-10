@@ -21,7 +21,7 @@ from office.agent_runner import run_agent
 from office.config import load_agents, load_office
 from office.calendar_chat import CalendarChat
 from office.chat_continuity import ChatContinuity, small_talk_answer
-from office.chat_media import ChatMedia, ChatNotes, SCENE_POLICY, VIDEO_RESULT, artifact, _run as run_chat_media
+from office.chat_media import ChatMedia, ChatNotes, SCENE_POLICY, VIDEO_RESULT, artifact, needs_video, _run as run_chat_media
 from office.daily_chat import DailyChat, chat_key, _fold
 from office.executors import approval_allowed, execute
 from office.google_readonly import GoogleReadOnly
@@ -43,7 +43,7 @@ _AGENT_NAMES = {
 }
 _INVENTORY = re.compile(
     r"(?:(?:sende|elinde|ofiste) )?(?:(?:hangi|kac) (?:ajan|uzman)(?:lar|in|larin)?(?: var)?"
-    r"|(?:ajan|uzman)(?:lar)?(?:in|i|ini)? (?:ne(?:ler)?(?: var)?|hangileri|listele|say|goster))"
+    r"|(?:ajan|uzman)(?:lar)?(?:in|i|ini)? (?:ne(?:ler)?(?: var)?|hangileri|listele|say(?:ar misin|sana)?|goster(?:ir misin|sene)?))"
 )
 _WHY = re.compile(r"(?:peki )?(?:neden|niye)(?: (?:ya|boyle|olmadi|calismadi))?")
 
@@ -178,8 +178,10 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     store = Store(office_dir / office.get("db_path", "memory/office.db"))
     agents_dir = office_dir / office.get("agents_dir", "agents")
     daily = DailyChat(office_dir, agents_dir)
+    google = None
     if google_read is None and (account := os.environ.get('OFFICE_GOOGLE_READ_ACCOUNT')):
-        google_read = GoogleReadOnly(account).respond
+        google = GoogleReadOnly(account)
+        google_read = google.respond
     continuity = ChatContinuity()
     subscriptions = LocalSubscriptions(store.db_path.parent)
     calendar_chat = CalendarChat(store)
@@ -254,7 +256,9 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                 raise HTTPException(403, "Google bağlantısı yalnızca bu bilgisayarda açılabilir.")
             direct = subscriptions.respond(key, sentence, expected_draft=body.get("subscription_draft"))
             if direct is None:
-                direct = google_read(sentence)
+                direct = google.respond_chat(key, sentence) if google else google_read(sentence)
+            elif google:
+                google.clear_chat(key)
             if direct is not None:
                 # No model, conversation log, pending action, or continuity cache receives this.
                 continuity.clear(key)
@@ -283,6 +287,9 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
                            explanation="Liste sadece yapılandırılmış ajanları gösteriyor. "
                                        "Bir ajanın gerçek veriyle çalıştığını görmek için ona bir iş vermek gerekiyor.")
             return result
+        if not body.get("attachment") and needs_video(sentence):
+            continuity.clear(key)
+            return _quick_reply("Önce Video ekle ile dosyayı seç. Video yüklenmeden kesim yapmadım.")
         started = time.monotonic()
         reply = media.plan(key, body["attachment"], sentence) if body.get("attachment") else None
         if reply is None:
