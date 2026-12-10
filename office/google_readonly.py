@@ -29,6 +29,12 @@ _REPO_INVENTORY = re.compile(
     r"(?:(?:su |bu )?(?:mac[ '’]?te|bilgisayarda) )?(?:hangi )?(?:yerel )?(?:git )?"
     r"(?:repolar(?:im|i)?|depolar(?:im|ini)?) (?:bagli|listele|goster|hangileri|neler var)"
 )
+_LATEST_COMMIT = re.compile(r"\b(?:en )?son (?:git )?commit\w*\b")
+_COMMIT_FILES = re.compile(r"\b(?:dosya\w*|degisenler)\b")
+_GIT_WRITE = re.compile(r"\b(?:pushla\w*|push yap|commit at\w*|merge et\w*|rebase et\w*|reset at\w*)\b")
+_NOTE_SOURCE = re.compile(r"\b(?:notlar\w*|ders notu\w*|notumda)\b")
+_NOTE_PAGE = re.compile(r"\b(?:sayfayi bul|sayfasini bul|sayfa\w* nerede|nerede geciyor)\b")
+_MATH_STEMS = ("limit", "turev", "tanim", "integral", "sureklilik", "zincir", "kural")
 _DAY_PART = re.compile(
     r"(?:peki )?(ogleden sonra|sabah|aksam)(?: (?:ne(?:ler)? var|peki|nasil|bos muyum))?"
 )
@@ -359,7 +365,9 @@ class GoogleReadOnly:
         repo_query = re.sub(r"[,; ]+(?:alakasiz |ilgisiz |baska )?(?:klasorleri|klasor adreslerini) (?:sayma|gosterme|dokme)$", "", query)
         if _REPOS.fullmatch(repo_query) or _REPO_INVENTORY.fullmatch(repo_query) or _REPO_LIST.fullmatch(repo_query):
             return self._repos()
-        if _PAGE.search(query):
+        if _LATEST_COMMIT.search(query) and _COMMIT_FILES.search(query) and not _GIT_WRITE.search(query):
+            return self._commit_files(query)
+        if _PAGE.search(query) or (_NOTE_SOURCE.search(query) and _NOTE_PAGE.search(query)):
             return self._course_pages(query)
         return None
 
@@ -415,6 +423,113 @@ class GoogleReadOnly:
         return "\n".join(lines)
 
     @staticmethod
+    def _commit_files(query):
+        from .daily_chat import _fold
+
+        def alias(text):
+            return re.sub(r"[^a-z0-9]+", " ", _fold(text)).strip()
+
+        clean = " " + alias(query) + " "
+        configured = os.getenv("OFFICE_LOCAL_READ_REPOS", "")
+        folders = []
+        for value in configured.split(","):
+            if not value.strip():
+                continue
+            folder = Path(value.strip()).expanduser().absolute()
+            stem = alias(folder.name)
+            if stem and (" " + stem + " " in clean or " " + stem.replace(" ", "") + " " in clean):
+                folders.append(folder)
+        folders = list(dict.fromkeys(folders))
+        if not folders:
+            return "Hangi bağlı repoya bakayım? Bu istekte bağlı bir repo adı bulamadım."
+        if len(folders) != 1:
+            return "Birden fazla bağlı repo eşleşti. Son commit için hangisine bakayım?"
+        folder = folders[0]
+        try:
+            def git(*args):
+                return subprocess.run(["git", "--no-pager", "-C", str(folder), *args],
+                                      check=True, capture_output=True, text=True,
+                                      errors="replace", timeout=5).stdout
+
+            actual = Path(git("rev-parse", "--show-toplevel").strip()).resolve()
+            if actual != folder.resolve():
+                raise ValueError("not root")
+            revision, subject = git("show", "-s", "--format=%H%x00%s", "HEAD", "--").strip().split("\0", 1)
+            if not re.fullmatch(r"[0-9a-f]{40,64}", revision):
+                raise ValueError("unexpected revision")
+            raw = git("diff-tree", "--root", "--no-commit-id", "--name-only", "-z",
+                      "--no-ext-diff", "-r", "--first-parent", "-m", revision, "--")
+            files = list(dict.fromkeys(name for name in raw.split("\0") if name))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return "Bağlı repodaki son commit’i doğrulayamadım; dosya adı uydurmadım."
+        lines = [f"{folder.name} · Yerel son commit ({revision[:7]})",
+                 f"Commit mesajı: {_text(subject or 'belirtilmemiş', 180)}"]
+        lines.extend(f"• {_text(name, 200)}" for name in files[:15])
+        if len(files) > 15:
+            lines.append(f"… {len(files) - 15} dosya daha.")
+        if not files:
+            lines.append("Dosya değişikliği yok.")
+        return "\n".join(lines)
+
+    @staticmethod
+    def _math_pages(folder, query):
+        """Use explicit concept matches close together, not a guessed page or full text disclosure."""
+        from .daily_chat import _fold
+        from .pdf_index import _pages
+
+        words = re.findall(r"[a-z]+", query)
+        terms = {term for term in _MATH_STEMS if any(w.startswith(term) for w in words)}
+        if len(terms) < 2:
+            return []
+        checks = [re.compile(r"\b" + term + r"[a-z]*\b") for term in sorted(terms)]
+        scoped = folder / "Mat 1"
+
+        def entries(path):
+            if not path.is_dir() or path.is_symlink():
+                return []
+            return [p for p in path.iterdir() if p.is_file() and not p.is_symlink()
+                    and p.suffix.lower() in {".pdf", ".txt"} and p.stat().st_size <= 15 * 1024**2]
+
+        def name_score(path):
+            folded = _fold(path.stem)
+            return sum(bool(rule.search(folded)) for rule in checks)
+
+        try:
+            roots = entries(folder)
+            within = entries(scoped) + entries(scoped / "Notlarım")
+            # Sample only relevant filenames in the course; prefer original, paginated PDFs.
+            candidates = [p for p in within if name_score(p)] + roots
+            candidates = sorted(candidates, key=lambda p: (-name_score(p), p.suffix.lower() != ".pdf", str(p)))[:18]
+        except OSError:
+            return []
+        found = []
+        preferred_score = 0
+        for path in candidates:
+            score = name_score(path)
+            if preferred_score >= 2 and score < preferred_score:
+                break
+            try:
+                for index, text in enumerate(_pages(path), 1):
+                    page = _fold(text)
+                    # A short span containing all requested concepts is more useful than isolated mentions.
+                    widths = []
+                    for start in (m.start() for rule in checks for m in rule.finditer(page)):
+                        matches = [rule.search(page, start, start + 100) for rule in checks]
+                        if all(matches):
+                            widths.append(max(m.end() for m in matches if m) - start)
+                    if widths:
+                        label = str(path.relative_to(folder))
+                        found.append((-score, min(widths), label, index))
+                        preferred_score = max(preferred_score, score)
+            except Exception:
+                continue
+        ranked = sorted(found)
+        if ranked and ranked[0][0] <= -2:
+            # Prefer named topic notes over pages that only mention the subject in passing.
+            ranked = [hit for hit in ranked if hit[0] == ranked[0][0]]
+        return [f"• {label}, s. {index}" for _, _, label, index in ranked[:4]]
+
+    @staticmethod
     def _repos():
         configured = os.getenv("OFFICE_LOCAL_READ_REPOS", "")
         if not configured.strip():
@@ -449,6 +564,7 @@ class GoogleReadOnly:
         configured = os.getenv("OFFICE_LOCAL_READ_COURSE_DIR", "")
         if not configured:
             return "Gerçek ders notu klasörü bağlı değil; sayfayı doğrulayamıyorum."
+        original_query = query
         # A source check plus an output-format clause should search the topic, not the output instructions.
         query = re.split(r"\b(?:geciyor|geciyo|var) mu\b", query, maxsplit=1)[0]
         query = _PAGE_FORMAT.sub("", query).strip()
@@ -461,6 +577,9 @@ class GoogleReadOnly:
                            if x.is_file() and not x.is_symlink() and x.suffix.lower() in {".pdf", ".txt"})
         except OSError:
             return "Ders notu klasörünü okuyamadım; sayfayı doğrulayamıyorum."
+        if _NOTE_SOURCE.search(original_query) and _NOTE_PAGE.search(original_query):
+            if related := GoogleReadOnly._math_pages(folder, original_query):
+                return "Ders notlarında eşleşen sayfalar:\n" + "\n".join(related)
         if not files:
             return "Bağlı ders notu klasöründe PDF veya metin notu bulamadım."
         phrase = re.compile(r"\b" + r"\s+".join(map(re.escape, words)) + r"\w*\b")

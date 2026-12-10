@@ -423,3 +423,43 @@ def test_class_compare_only_reads_latest_body_and_keeps_result_private(tmp_path,
     assert "Özel metin" not in answer and "01.01" not in answer
     assert len(calls) == 3 and calls[1][-2:] == ("--max", "1")
     assert b"Ders: Matematik" not in (tmp_path / "memory/office.db").read_bytes()
+
+
+def test_local_latest_commit_uses_only_named_configured_checkout(tmp_path, monkeypatch):
+    import subprocess
+    from office.google_readonly import GoogleReadOnly
+
+    repo = tmp_path / "agent-office"
+    repo.mkdir()
+    def git(*args):
+        return subprocess.check_output(["git", "-C", str(repo), *args], text=True).strip()
+    git("init", "-q")
+    (repo / "a.txt").write_text("original")
+    git("add", "a.txt")
+    head = git("-c", "user.name=Testing", "-c", "user.email=test@example.invalid", "commit", "-qm", "Improve particle labels")
+    before = git("status", "--porcelain")
+    monkeypatch.setenv("OFFICE_LOCAL_READ_REPOS", str(repo))
+    reader = GoogleReadOnly("owner@example.invalid")
+    for q in ("agent office deposunda en son commit hangi dosyalara dokunmus sadece dosya adlarini ve kisa sebebini yaz degisiklik yapma",
+              "son committe hangi dosyalar değişmiş agent office"):
+        reply = reader.respond(q)
+        assert reply and "a.txt" in reply and "Improve particle labels" in reply and str(tmp_path) not in reply, q
+    assert git("status", "--porcelain") == before
+    assert "bağlı" in reader.respond("olmayan repo son commit hangi dosyalar")
+    assert reader.respond("agent office son committe hangi dosyalar değişmiş sonra bunları sil") is None
+
+
+def test_local_course_finds_definition_in_subject_folder_without_guessing(tmp_path, monkeypatch):
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setenv("OFFICE_LOCAL_READ_COURSE_DIR", str(tmp_path))
+    mat = tmp_path / "Mat 1"
+    mat.mkdir()
+    (mat / "Türev ve Tanım.txt").write_text(
+        "Limit ve türev, program özeti.\fTürevin limit tanımı: türev fark oranının limitidir.")
+    (tmp_path / "Gündem.txt").write_text("Sabah limit var. " * 80 + "türev tanımı başka konu")
+    reader = GoogleReadOnly("owner@example.invalid")
+    for q in ("derse girerken gostericem bana kendi notlarimdan limitin turev tanimina donustugu sayfayi bul sontan yazma",
+              "bizim notlarda limit kullanılarak türevin tanımlandığı sayfayı bul"):
+        reply = reader.respond(q)
+        assert reply and "Türev ve Tanım.txt, s. 2" in reply and "Gündem.txt" not in reply, q
