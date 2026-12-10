@@ -26,7 +26,7 @@ jobs:
           enable-cache: false
       - run: uv sync --locked
       - name: Offline mock and dataset checks
-        run: uv run --locked pytest -q tests/test_demo_chain.py tests/test_eval_tasks.py tests/test_tasks_file.py tests/test_google_readonly_chat.py tests/test_fizik_komutu.py
+        run: uv run --locked pytest -q tests/test_demo_chain.py tests/test_eval_tasks.py tests/test_tasks_file.py tests/test_google_readonly_chat.py tests/test_fizik_komutu.py tests/test_recording_receipt_chat.py
       - name: Gitleaks (no secret values in logs)
         run: |
           docker run --rm \

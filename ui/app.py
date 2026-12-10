@@ -295,7 +295,7 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             return _quick_reply(f"{named_audio[1]} dosyasını bağlı kayıtlarda bulamadım. Başka kayıt kullanmadım.")
         if (not os.environ.get("RECORDINGS_DIR")
                 and re.search(r"\b(?:ses|ders) kayd\w*\b", query)
-                and re.search(r"\b(?:nereye|yukle\w*|ozet\w*|desifre\w*|not cikar\w*)\b", query)):
+                and re.search(r"\b(?:nereye|nasil yukle\w*|yukleme yeri|yukleme alani)\b", query)):
             continuity.clear(key)
             return _quick_reply("Bu sohbette ses dosyası yükleme alanı yok ve ses klasörü bağlı değil. "
                                 "Dökümü metin olarak paylaşırsan özetleyebilirim. Ses kaydı kullanılmadı.")
