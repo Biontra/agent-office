@@ -162,9 +162,84 @@ def after_run(out, sources: dict, context: dict) -> None:
         note = str(sources.get(key) or "").strip()
         if note.startswith("okunamadı:") and note not in out.text:
             out.text = f"{out.text}\n\n{note}"
+    summary = _fallback_summary(out.text, sources, str((context or {}).get("task") or ""))
+    if summary:
+        out.text = f"{out.text.rstrip()}\n\n{summary}"
+        out.errors.append("model cevabı eksik kaldı; sorulan abonelik bilgisi kaynaktan kodla (yedek özet) eklendi")
     sample = str(sources.get("veri_kaynagi") or "").strip()
     if sample and not out.text.startswith(sample):
         out.text = f"{sample}\n\n{out.text}"
+
+
+def _asked_vendors(rows: list[str], task: str) -> list[str]:
+    """Rows whose vendor the question names ("Higgsfield ne zaman?"); empty = a general question."""
+    q = _fold(task)  # "GEMINI" and "Gemini" alike (a Turkish lower() made "gemını")
+    asked = []
+    for r in rows:
+        vendor = _fold(r.split(" | ", 1)[0].strip())
+        words = [w for w in re.split(r"\W+", vendor) if len(w) >= 3]
+        if vendor and (vendor in q or any(re.search(rf"\b{re.escape(w)}", q) for w in words)):
+            asked.append(r)
+    return asked
+
+
+def _covered(row: str, text: str) -> bool:
+    """The answer names the vendor AND gives its amount or next renewal date (a bare name is not an answer)."""
+    vendor, amount, _last, nxt = (x.strip() for x in row.split(" | ")[:4])
+    number = amount.split()[0] if amount else ""
+    currency = amount.split()[1] if len(amount.split()) > 1 else ""
+    day = nxt.replace("sonraki", "").strip()
+    return _fold(vendor) in _fold(text) and bool((number and _has_amount(number, text, currency))
+                                                 or (day and day in text))
+
+
+_CURRENCY = r"(?:USD|EUR|GBP|TRY|TL|\$|€|£|₺|dolar\w*|euro\w*|avro\w*|lira\w*|sterlin\w*)"
+
+
+def _has_amount(number: str, text: str, currency: str = "") -> bool:
+    """"20.00" is also written "20", "20,00", "20.0": the same value, not a missing amount. Only a number
+    next to a currency is an amount: the 20 in "bugün 20 Aralık" is a date, not the 20.00 USD."""
+    try:
+        want = float(number.replace(",", "."))
+    except ValueError:
+        return number in text
+    cur = rf"(?:{_CURRENCY}|{re.escape(currency)})" if currency else _CURRENCY
+    num = r"(?<![\d.,])(\d+(?:[.,]\d+)?)(?![\d]|[.,]\d)"
+    pattern = re.compile(rf"{num}\s*{cur}(?!\w)|(?<!\w){cur}\s*{num}", re.I)
+    for m in pattern.finditer(text):
+        if float((m.group(1) or m.group(2)).replace(",", ".")) == want:
+            return True
+    return False
+
+
+def _fold(s: str) -> str:
+    """Case-insensitive, Turkish dotted/dotless i folded together ("CLAUDE", "GİTHUB", "gıthub")."""
+    return s.replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
+
+
+def _fallback_summary(text: str, sources: dict, task: str = "") -> str:
+    """Live the answer stopped at the header line (187 chars, no list). When a subscription the question is
+    about is missing from the text, its line comes from the sources instead of a second model call. A question
+    naming vendors gets only those vendors; the full list, total and rate only answer a general question."""
+    rows = [ln.strip() for ln in str(sources.get("abonelikler") or "").splitlines() if ln.count(" | ") >= 3]
+    asked = _asked_vendors(rows, task)
+    if asked:
+        rows = asked
+    if not rows or all(_covered(r, text) for r in rows):
+        return ""
+    soon = {ln.split(" | ", 1)[0] for ln in str(sources.get("yaklasan") or "").splitlines() if " | " in ln}
+    lines = ["Yenilemeler:"]
+    for r in rows:
+        vendor, amount, _last, nxt = (x.strip() for x in r.split(" | ")[:4])
+        lines.append(f"- {vendor}: {amount}, {nxt}" + (" (yakında)" if vendor in soon else ""))
+    if not asked:
+        if sources.get("aylik_toplam"):
+            lines.append(f"Aylık toplam: {sources['aylik_toplam']}")
+        kur = str(sources.get("kur") or "").strip()
+        if kur and kur != "USD abonelik yok":
+            lines.append(kur)
+    lines.append("Not: model cevabı eksik kaldı, bu satırlar kaynak verilerden kodla yazıldı. İptal kararı sende.")
+    return "\n".join(lines)
 
 
 def has_news(sources: dict) -> bool:

@@ -206,3 +206,12 @@ def test_identical_pending_draft_is_not_proposed_twice(ctx, store, agents):
     b = run_agent(agents["inbox"], "mentora yaz", ctx, store=store, task_id="t2", call=call)
     assert len(store.approvals()) == 1
     assert a.pending_approvals == b.pending_approvals
+
+
+def test_deadline_for_named_contact_uses_one_mail_only(mod, ctx):
+    sources = mod.gather("Mentorun teslim hatırlatmasındaki son saati ve ne istendiğini özetle.", ctx)
+    assert sources.get("tek_mod_mail") == "1"
+    assert sources.get("_skip_model") == "1"
+    assert "Cuma 18:00" in sources["_metin"]
+    assert "FENS111" not in sources["_metin"] and "evil@x.com" not in sources["_metin"]
+    assert not any(k.startswith("mail:") for k in sources)

@@ -114,9 +114,9 @@ def test_error_path_code_text_untouched(tmp_path, monkeypatch):
 
     monkeypatch.setattr(secretary_mod, "make_plan", down)
     reply, fake = ask(office, {"kind": "answer", "answer": "x"}, "DEĞİŞTİ")
-    # kodun hata metni serbest metindir: bayt bayt kalır; SORU satırı olmadığı için "Sorular:" bölümü yok
-    full = str(secretary_mod.NoModelAvailable(["m"], errors=[Q4]))
-    assert reply.kind == "error" and fake.rewrites == [] and reply.text == full
+    # kodun hata metni serbest metindir: bayt bayt kalır (sade metin; teknik ayrıntı ve içindeki soru işaretli
+    # metin kullanıcıya gitmez); SORU satırı olmadığı için "Sorular:" bölümü yok
+    assert reply.kind == "error" and fake.rewrites == [] and reply.text == secretary_mod.NO_MODEL_USER_TEXT
     assert reply.questions == [] and reply.dropped_questions == []
 
 
@@ -156,10 +156,10 @@ Q4_SORU = "Hazır.\nSORU: Hangi ders?\nSORU: Hangi gün?\nSORU: Kaç saat?\nSORU
 
 
 @pytest.mark.parametrize("turn_text, sentences, want_kind, rewrites", [
-    (Q4, ["Fizik partneri: selam"], "answer", 0),                   # take_turn: model metni aynen
-    (Q4_SORU, ["Fizik partneri: selam"], "answer", 0),              # devir kapı dışı: SORU satırı da aynen
-    ("Peki.", ["Fizik partneri: selam", "bitir"], "answer", 0),     # closing_card kodun kartı: yeniden yazılmaz
-    (None, ["Fizik partneri: selam"], "error", 0),                  # kodun hata metni sayılmaz
+    (Q4, ["/fizik selam"], "answer", 0),                   # take_turn: model metni aynen
+    (Q4_SORU, ["/fizik selam"], "answer", 0),              # devir kapı dışı: SORU satırı da aynen
+    ("Peki.", ["/fizik selam", "bitir"], "answer", 0),     # closing_card kodun kartı: yeniden yazılmaz
+    (None, ["/fizik selam"], "error", 0),                  # kodun hata metni sayılmaz
 ])
 def test_handoff_paths(tmp_path, monkeypatch, turn_text, sentences, want_kind, rewrites, caplog):
     caplog.set_level("WARNING", logger="office.sorular")

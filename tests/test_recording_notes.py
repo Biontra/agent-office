@@ -154,3 +154,26 @@ def test_recording_is_hashed_in_chunks_not_read_whole(mod, tmp_path, monkeypatch
     cache = tmp_path / "cache"
     assert mod.transcribe(f, cache_dir=cache, run=fake_whisper("metin")) == "metin"
     assert (cache / f"{__import__('hashlib').sha1(b'x' * 5000).hexdigest()}.txt").exists()
+
+
+# --- tur 6 (Gemini iddiası, yeniden üretildi): yalnız başlık ve ders/kayıt adı not değildir ----------------
+@pytest.mark.parametrize("text", [
+    "## Ana konular\n## Tanımlar ve formüller",
+    "Ders: FENS111 - FENS111_hafta4.m4a",
+    "# FENS111\nDers: FENS111 - FENS111_hafta4.m4a\n## Ana konular\n-",
+    # tur 7 (Gemini iddiası): kalın başlık ve başlıksız ad satırı da not değildir
+    "**Ana konular**\n**Tanımlar ve formüller**",
+    "FENS111 - FENS111_hafta4.m4a",
+    "__Ana konular__\n- **Özet**",
+])
+def test_has_content_baslik_ve_ad_icerik_sayilmaz(mod, text):
+    assert not mod.has_content(text, {"ders": "FENS111", "kayit": "FENS111_hafta4.m4a"})
+
+
+def test_has_content_gercek_not_icerik_sayilir(mod):
+    src = {"ders": "FENS111", "kayit": "FENS111_hafta4.m4a"}
+    assert mod.has_content("## Ana konular\n- Newton'un ikinci yasası: F = ma", src)
+    assert mod.has_content("Ders: FENS111 - momentum korunumu", src)
+    assert mod.has_content("**Ana konular**\n- **Momentum** korunur", src)
+    assert mod.has_content("**Momentum korunumu kapalı sistemde geçerlidir.**", src)
+    assert mod.has_content("Momentum korunur", src)

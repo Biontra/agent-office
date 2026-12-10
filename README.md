@@ -33,7 +33,7 @@ Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+. **No paid key is needed
 ```bash
 git clone https://github.com/Biontra/agent-office && cd agent-office
 cp .env.example .env   # add any free keys you have; missing providers are skipped
-make up                # open http://localhost:8765
+make up                # chat: http://localhost:8765 • admin: http://localhost:8765/panel
 ```
 
 With no keys at all, a local [Ollama](https://ollama.com) is enough. `make test` runs every test offline.

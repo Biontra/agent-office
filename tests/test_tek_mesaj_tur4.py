@@ -129,6 +129,6 @@ def test_k6_devir_nomodel_yolu_kapi_disi(tmp_path):
 
     def yok(model, messages, **kw):
         raise NoModelAvailable([model])
-    reply = handle("Fizik partneri: selam", office_dir=office, call=yok, env=env)
+    reply = handle("/fizik selam", office_dir=office, call=yok, env=env)
     assert reply.kind == "error"
     assert reply.kapi_disi is True

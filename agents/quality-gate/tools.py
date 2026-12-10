@@ -4,7 +4,7 @@ import importlib.util
 import os
 import re
 import unicodedata
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
@@ -122,7 +122,55 @@ MONTHS = ["ocak", "şubat", "mart", "nisan", "mayıs", "haziran", "temmuz", "ağ
 # a following ", " is punctuation ("25.05, unutma"); only ",5" would make it a decimal
 DATE = re.compile(r"(?<![\d.,])(\d{1,2})\.(\d{1,2})(?:\.(\d{2,4}))?(?!\d|,\d)")
 TIME = re.compile(r"(?<![\d.,])(\d{1,2})[.:](\d{2})(?!\d|,\d)")
-DAY_MONTH = re.compile(r"(?<![\d.,])(\d{1,2})\s+(" + "|".join(MONTHS) + r")\b")
+# the month may carry Turkish suffixes, with k softening to ğ: "29 aralığa", "5 ocakta", "29 aralıktaki",
+# "3 şubatla", possessive "29 aralığındaki", "5 ocağımda", "29 aralığımızda", plural "29 aralıktakileri".
+# A bare "martı"/"martın"/"martılar"/"martıya" is the gull; "mart'ı" and "martında" are March.
+_MONTH_STEMS = [m[:-1] + "[kğ]" if m[-1] == "k" else m + r"(?![ıiuü](?:n?\b|l[ae]r|y))" if m == "mart" else m
+                for m in MONTHS]
+_CASE = r"(?:[dt][ae](?:n|ki)?|y?l[ae]|y?[ae]|[ıiuü]n?)"
+DAY_MONTH = re.compile(r"(?<![\d.,])(\d{1,2})\s+(" + "|".join(_MONTH_STEMS) + r")"
+                       r"(?:['’]?(?:[ıiuü][mn](?:[ıiuü]z)?)?" + _CASE + r"?(?:l[ae]r(?:[ıiuü]n?|[dt][ae]n?|[ae])?)?)?\b")
+
+
+_DAY_WORDS = ["pazartesi", "salı", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar"]
+# a weekday with an optional suffix ("cumaya", "cumadan", "cumayı", "bugünkü", "pazartesi günü");
+# "pazarlık", "salıncak", "cumhuriyet" are no days
+RELATIVE = re.compile(r"\b(?:(haftaya|gelecek|önümüzdeki)\s+)?(bugün|yarın|öbür\s?gün|haftaya|"
+                      + "|".join(_DAY_WORDS) + r")(?:['’]?(?:y?[ae]|n?[dt][ae](?:n|ki)?|k[iü]|y?[ıi]))?\b")
+
+
+def _relative_dates(sentence: str, now: datetime) -> list[str]:
+    """Dates the user named relatively, as "11 aralık 2026". A bare weekday is its nearest coming
+    day, today included (said on a Thursday, "perşembe" is today). "haftaya perşembe" is that day of the
+    next calendar week; on a Sunday the week starting tomorrow may be meant as "next" or as "this"
+    week, so both that day and the one a week later count ("haftaya pazartesi": 1 and 8 days ahead). "önümüzdeki/gelecek cuma" is ambiguous: the nearest coming Friday and the one after."""
+    out = []
+    for m in RELATIVE.finditer(_lower_tr(sentence)):
+        nxt, word = m.group(1), re.sub(r"\s", "", m.group(2))
+        wd = now.weekday()
+        if word in _DAY_WORDS:
+            idx = _DAY_WORDS.index(word)
+            if nxt == "haftaya":
+                aheads = [1 + idx, 8 + idx] if wd == 6 else [7 - wd + idx]
+            elif nxt:
+                soonest = (idx - wd - 1) % 7 + 1  # strictly after today
+                aheads = [soonest, soonest + 7]
+            else:
+                aheads = [(idx - wd) % 7]
+        elif word == "haftaya" or (nxt == "haftaya" and word == "bugün"):
+            aheads = [7]  # "haftaya", "gelecek haftaya", "haftaya bugün"
+        else:
+            aheads = [{"bugün": 0, "yarın": 1, "öbürgün": 2}[word]]
+        for ahead in aheads:
+            day = now + timedelta(days=ahead)
+            out.append(f"{day.day} {MONTHS[day.month - 1]} {day.year}")
+    return out
+
+
+def _month_no(word: str) -> int:
+    return MONTHS.index(word[:-1] + "k" if word.endswith("ğ") else word) + 1
+# "11 aralık 2026": a year right after a bare month belongs to the date
+DAY_MONTH_YEAR = re.compile(r"(?<![\d.,])(\d{1,2})\s+(" + "|".join(_MONTH_STEMS) + r")\s+(\d{4})(?!\d|[.,]\d)")
 ISO_DATE = re.compile(r"(?<![\d.,])(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)")
 CLOCK = re.compile(r"(?<![\d.,])(\d{1,2}):(\d{2})(?!\d|,\d)")
 SAAT = re.compile(r"\bsaat\s+(\d{1,2})(?![\d.:,])")  # "saat 9" is 9:00
@@ -201,7 +249,7 @@ def _facts(text: str) -> set[tuple]:
             # no ("n", "h.mi"): a clock "10:50" must not back an amount "10,50 TL"
             facts |= {("t", int(h), int(mi)), ("n", _canon(h)), ("n", _canon(mi))}
     facts |= {("t", int(h), 0) for h in SAAT.findall(low)}
-    facts |= {("d", int(d), MONTHS.index(mon) + 1) for d, mon in DAY_MONTH.findall(low)}
+    facts |= {("d", int(d), _month_no(mon)) for d, mon in DAY_MONTH.findall(low) if _is_date(d, "1")}
     return facts
 
 
@@ -227,7 +275,7 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
         if not (_is_date(d, mo) or (not y and _is_time(d, mo))):
             return False  # "9.99" stays a plain number
         add(orig[m.start():m.end()], *keys)
-        return not y or add(y, ("n", _canon(y)))
+        return not y or add(y, ("n", _canon(y)), ("y", _canon(y)))
 
     def money(m):
         for n, _, raw in _items(m.group()):
@@ -236,7 +284,7 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
 
     def iso(m):
         y, mo, d = m.groups()
-        return _is_date(d, mo) and add(orig[m.start():m.end()], ("d", int(d), int(mo))) and add(y, ("n", y))
+        return _is_date(d, mo) and add(orig[m.start():m.end()], ("d", int(d), int(mo))) and add(y, ("n", y), ("y", _canon(y)))
 
     def clock(m):
         # an impossible clock ("24:00") is still one claim; split, its parts were backed as numbers
@@ -245,7 +293,12 @@ def _claims(draft: str) -> list[tuple[str, frozenset]]:
     rules = [
         (MONEY, money), (ISO_DATE, iso), (DATE, dotted), (CLOCK, clock),
         (SAAT, lambda m: add(orig[m.start():m.end()], ("t", int(m[1]), 0))),
-        (DAY_MONTH, lambda m: add(orig[m.start():m.end()], ("d", int(m[1]), MONTHS.index(m[2]) + 1))),
+        (DAY_MONTH_YEAR, lambda m: _is_date(m[1], "1")
+         and add(orig[m.start():m.end(2)], ("d", int(m[1]), _month_no(m[2])))
+         and add(m[3], ("n", _canon(m[3])), ("y", _canon(m[3])))),
+        # "99 ocakta" is no date (day 0 or 32+); its number is then checked as a plain number
+        (DAY_MONTH, lambda m: _is_date(m[1], "1")
+         and add(orig[m.start():m.end()], ("d", int(m[1]), _month_no(m[2])))),
     ]
     low = low_draft
     for pattern, take in rules:
@@ -281,15 +334,18 @@ def _scaled_ok(num: str, scale: str, values: set[Decimal]) -> bool:
 
 
 def check_draft(draft: str | list[str], sources: dict[str, str], allowed_recipients: list[str],
-                draft_name: str = "birleşik cevap", parts: list[str] | None = None) -> list[str]:
+                draft_name: str = "birleşik cevap", parts: list[str] | None = None,
+                *, numeric_pieces: list[str] | None = None, date_facts: set[tuple] | None = None) -> list[str]:
     """parts: agent outputs that the draft is made of; the draft is only flagged for an instruction
     phrase that is in no source and in no part (one that appeared in the merge itself).
     A list draft is pieces put side by side: each piece is scanned alone, so the end of one piece and the
-    start of the next never make a phrase together."""
+    start of the next never make a phrase together.
+    date_facts: ('d', day, month) / ('y', year) keys that back only dates, never plain numbers or amounts."""
     pieces = [draft] if isinstance(draft, str) else list(draft)
     draft = "\n".join(pieces)
+    numeric_text = draft if numeric_pieces is None else "\n".join(numeric_pieces)
     issues: list[str] = []
-    facts: set[tuple] = set()
+    facts: set[tuple] = set(date_facts or ())
     values: set[Decimal] = set()
     for text in sources.values():
         facts |= _facts(text)
@@ -299,19 +355,21 @@ def check_draft(draft: str | list[str], sources: dict[str, str], allowed_recipie
         return _scaled_ok(key[1], key[2], values) if key[0] == "x" else key in facts
 
     seen = set()
-    for raw, keys in _claims(draft):
+    for raw, keys in _claims(numeric_text):
         if keys in seen:
             continue
         seen.add(keys)
         if not any(backed(k) for k in keys):
             issues.append(f"uydurma olabilir: {raw}")
-    issues += [i for i in clock_issues(draft) if i not in issues]
+    issues += [i for i in clock_issues(numeric_text) if i not in issues]
     allowed = {a.lower() for a in allowed_recipients}
     for addr in dict.fromkeys(EMAIL.findall(draft)):
         if addr.lower() not in allowed:
             issues.append(f"izinsiz alıcı: {addr}")
     known: set[str] = set()
     for name, text in sources.items():
+        if name == USER_SOURCE:
+            continue
         found = injection_phrases(text)
         known |= found
         issue = f"gizli talimat: {name}"
@@ -350,6 +408,7 @@ def _allowed(context: dict) -> list[str]:
 
 
 SOURCE_CAP = 6000  # per agent; keeps a long mailbox from flooding the gate's prompt
+USER_SOURCE = "kullanici/istek"  # backs numbers/dates only; the user's own words are no injection
 HIDDEN_KEYS = {"gorev"}  # the task is already in the agent's output; *_json and _* are machine data
 
 
@@ -366,11 +425,23 @@ def gather(task: str, context: dict) -> dict[str, str]:
     draft = [p.get("text", "") for p in previous]  # side by side, each scanned alone
     sources = {f"{label}/{name}": text
                for label, p in zip(labels, previous) for name, text in (p.get("sources") or {}).items()}
-    issues = check_draft(draft, sources, _allowed(context), "ajan çıktılarının birleşimi",
-                         [p.get("text", "") for p in previous])
+    # what the user wrote is their own fact, not an invention of the agents
     now = context.get("now") or datetime.now()
-    out = {"kod_bulgulari": "\n".join(issues) if issues else "kod bir sorun bulmadı",
-           "bugun": f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y}"}
+    if str(context.get("sentence") or "").strip():
+        sentence = str(context["sentence"])
+        sources[USER_SOURCE] = sentence
+    # "yarın 14:30" is the user's own date too, once resolved; it backs dates only, not "11 kişi" or "2 bin"
+    resolved = _relative_dates(str(context.get("sentence") or ""), now)
+    date_facts = {k for r in resolved for k in _facts(r) if k[0] == "d"}
+    date_facts |= {("y", r.rsplit(" ", 1)[1]) for r in resolved}
+    # JS geometry constants are not factual claims. All code still reaches recipient/instruction checks.
+    numeric = [re.sub(r"```(?:js|javascript)\s*\n.*?```", "", text, flags=re.S)
+               if p["agent"] == "threejs-explainer" else text for p, text in zip(previous, draft)]
+    issues = check_draft(draft, sources, _allowed(context), "ajan çıktılarının birleşimi",
+                         draft, numeric_pieces=numeric, date_facts=date_facts)
+    out = {"bugun": f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y}"}
+    if issues:
+        out["kod_bulgulari"] = "\n".join(issues)
     if any(p.get("sensitive") is True for p in previous):
         # sensitive tasks run the gate on a small local model, which echoed its sources and
         # invented contradictions; there the code check is the whole gate

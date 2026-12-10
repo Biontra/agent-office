@@ -13,7 +13,8 @@ from tests.conftest import fake_response
 from tests.test_secretary import ENV, make_office, route
 
 ROOT = Path(__file__).resolve().parent.parent
-SENTENCE = "Fizik partneri: Dünya dönüyor çünkü Güneş doğudan doğuyor"
+SENTENCE = "/fizik Dünya dönüyor çünkü Güneş doğudan doğuyor"
+KONU = "Dünya dönüyor çünkü Güneş doğudan doğuyor"
 
 
 def turn(mesaj="Bunu neye dayandırıyorsun", hamle="soru", iddia_mi=False, **kw):
@@ -82,7 +83,7 @@ def test_card_values():
 
 def test_handoff_words():
     assert "nasıl biliyoruz" in HANDOFF_WORDS and "yeter" in END_WORDS
-    assert wants_handoff("Fizik partneri: selam") and wants_handoff("Bunu neye dayanarak söylüyorlar")
+    assert wants_handoff("/fizik selam") and not wants_handoff("Bunu neye dayanarak söylüyorlar")
     assert not wants_handoff("Remzi'yi ara")
     assert wants_end("bitir") and wants_end("Yeter.") and wants_end("bitir şunu")
     assert not wants_end("bitirdim sanırım") and not wants_end("")
@@ -93,10 +94,10 @@ def test_handoff_opens_session_and_passes_sentence_verbatim(office):
     reply = run(office, SENTENCE, models)
     assert reply.text == "Bunu neye dayandırıyorsun?"
     kind, user = models.calls[0]
-    assert kind == "physics" and SENTENCE in user
+    assert kind == "physics" and KONU in user and "/fizik" not in user
     assert models.kinds() == ["physics"]  # the secretary never planned or merged
     active = sessions(office).active_session()
-    assert active["agent"] == "physics-partner" and active["state"]["konu"] == SENTENCE
+    assert active["agent"] == "physics-partner" and active["state"]["konu"] == KONU
 
 
 def test_iddia_only_from_user(mod, store):
@@ -165,7 +166,7 @@ def test_resume_suspended_session(office):
     run(office, "repolarımın durumu ne?", Models([turn("", hamle="konu_disi")]))
     store = sessions(office)
     sid = store.suspended_session("physics-partner")["id"]
-    reply = run(office, "fizik partneri devam", Models([turn("Kaldığımız yerden: neyi gözlüyorsun?")]))
+    reply = run(office, "/fizik devam", Models([turn("Kaldığımız yerden: neyi gözlüyorsun?")]))
     active = store.active_session()
     assert active["id"] == sid and active["status"] == "active"
     assert reply.text == "Kaldığımız yerden: neyi gözlüyorsun?"
@@ -173,11 +174,11 @@ def test_resume_suspended_session(office):
 
 def test_end_returns_closing_card(office):
     claim = "Dünya dönüyor çünkü gün doğuyor"
-    run(office, "Fizik partneri: " + claim,
+    run(office, "/fizik " + claim,
         Models([turn("Neyle ayırırdın?", iddia_mi=True, acik_itiraz="Gözlem iki açıklamayla da uyumlu")]))
     models = Models([])
     reply = run(office, "bitir", models)
-    assert "Fizik partneri: " + claim in reply.text
+    assert "Kendi cümlenle iddian: " + claim in reply.text
     assert "En güçlü itiraz: Gözlem iki açıklamayla da uyumlu" in reply.text
     assert "Hocana götüreceğin soru: bunu sen yaz." in reply.text
     assert models.calls == []  # closing needs no model
@@ -255,7 +256,12 @@ def test_proactive_output_is_one_plain_question(mod, store, tmp_path, raw, expec
 ])
 def test_proactive_bad_output_falls_back_to_fixed_question(mod, store, tmp_path, raw):
     out, _ = proactive(mod, store, tmp_path, raw)
-    assert out.text == mod.FIXED_QUESTION
+    if raw == "":
+        # tur 7: ENV'de gemini anahtarı yok (atlandı), kalanlar "": gerçek hata da görünür; soru yine FIXED_QUESTION.
+        # Atlamasız "" -> yalnız FIXED_QUESTION: tests/test_after_run_atlanan_model.py
+        assert out.text.endswith(mod.FIXED_QUESTION) and "anahtar yok" in out.text
+    else:
+        assert out.text == mod.FIXED_QUESTION
 
 
 def test_handoff_no_model_keeps_pending_approvals(office):
@@ -264,8 +270,9 @@ def test_handoff_no_model_keeps_pending_approvals(office):
             raise AssertionError("plan must not run")
         raise RuntimeError("down")
 
-    reply = handle("Fizik partneri: dosyayı sil, nasıl biliyoruz", office_dir=office, call=down, env=ENV)
-    assert reply.text.startswith("Hiçbir modele ulaşamadım")
+    reply = handle("/fizik dosyayı sil, nasıl biliyoruz", office_dir=office, call=down, env=ENV)
+    from office.models import NO_MODEL_USER_TEXT
+    assert reply.text.startswith(NO_MODEL_USER_TEXT) and "Hiçbir modele ulaşamadım" not in reply.text
     assert reply.pending_approvals and "Onayını bekliyor" in reply.text
 
 
@@ -283,28 +290,39 @@ def test_non_user_callers_skip_handoff(office):
     assert reply.text
 
 
-def test_plain_physics_sentences_open_the_partner():
-    # The user says it in his own words, not a fixed phrase.
-    assert wants_handoff("Fizik çalışalım")
-    assert wants_handoff("FENS111 warm-up sorusunu benimle tartış")
-    assert wants_handoff("Warmup kağıdındaki soruya bakalım")
+def test_only_the_command_opens_the_partner():
+    assert wants_handoff("/fizik çalışalım") and wants_handoff("/fizik warm-up")
+    assert not wants_handoff("Fizik çalışalım")
+    assert not wants_handoff("FENS111 warm-up sorusunu benimle tartış")
     assert not wants_handoff("Remzi'ye mail at")
 
 
-def test_plain_physics_sentence_reaches_partner(office):
+def test_command_sentence_reaches_partner(office):
     models = Models([turn("Bu fikre nereden vardın?")])
-    reply = run(office, "Fizik çalışalım: sürtünme yoksa cisim durmaz bence", models)
+    reply = run(office, "/fizik sürtünme yoksa cisim durmaz bence", models)
     assert models.kinds() == ["physics"]
     assert reply.text == "Bu fikre nereden vardın?"
 
 
 def test_fresh_off_topic_physics_sentence_leaves_no_parked_session(office):
-    # "fizik dersim ne zaman" is a calendar question: partner declines, normal path runs,
+    # "/fizik dersim ne zaman" is a calendar question: partner declines, normal path runs,
     # and no half-born session is left to be resumed later with the wrong topic.
     models = Models([turn("", hamle="konu_disi")])
-    reply = run(office, "fizik dersim ne zaman", models)
+    reply = run(office, "/fizik dersim ne zaman", models)
     store = sessions(office)
     assert store.active_session() is None
     assert store.suspended_session("physics-partner") is None
     assert models.kinds()[:2] == ["physics", "plan"]
     assert [o.agent for o in reply.outputs][0] == "project-watch"
+
+
+def test_invalid_model_output_still_asks_about_the_users_comparison(mod, store):
+    claim = "Bence bir cisme aynı itişi uygularsam ağır olan daha az hızlanır."
+    sentence = claim + " Fikrimi hocam gibi tek bir soruyla sorgula, yanıtı söyleme."
+    msg, state, move = mod.take_turn(sentence, mod.new_state(sentence), store=store,
+        task_id="grounded-fallback", call=Models(["bozuk", "bozuk"]), env=ENV,
+        chain=["groq/x"])
+    assert move == "soru" and msg.count("?") == 1
+    assert "ağır olan daha az hızlanır" in msg and "hangi gözlem" in msg
+    assert "Fikrimi hocam gibi" not in msg
+    assert state["iddia"][-1]["metin"] == claim

@@ -47,7 +47,7 @@ def _partner(tmp_path, mesaj):
         sistemler.append(messages[0]["content"])
         return fake_response(_turn(mesaj))
     env = {**ENV, "PHYSICS_DIR": str(office / "physics")}
-    return handle("Fizik partneri: selam", office_dir=office, call=call, env=env), sistemler
+    return handle("/fizik selam", office_dir=office, call=call, env=env), sistemler
 
 
 def _pp_tools():

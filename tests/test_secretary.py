@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from office.config import load_agents
+from office.models import NO_MODEL_USER_TEXT
 from office.secretary import FIXED_QUESTION, handle, make_plan
 from office.store import Store
 from tests.conftest import fake_response
@@ -169,7 +170,8 @@ def test_no_model_reachable_does_not_crash(tmp_path):
         raise ConnectionError("kapalı")
 
     reply = handle("teslime ne kaldı", office_dir=office, call=dead, env={})
-    assert reply.text.startswith("Hiçbir modele ulaşamadım")
+    assert reply.text.startswith(NO_MODEL_USER_TEXT)
+    assert "Hiçbir modele ulaşamadım" not in reply.text and "anahtar yok" not in reply.text
     from office.store import Store
     rows = Store(office / "memory" / "office.db").traces(reply.task_id)
     assert rows and all(r["status"] == "error" for r in rows)
@@ -200,7 +202,7 @@ def test_error_not_repeated_in_who_did_what(tmp_path):
 
     reply = handle("iş", office_dir=office, call=call, env=ENV)
     line = [ln for ln in reply.text.splitlines() if ln.startswith("- a:")][0]
-    assert line.count("Hiçbir modele ulaşamadım") == 1
+    assert line.count(NO_MODEL_USER_TEXT) == 1 and "Hiçbir modele ulaşamadım" not in line
 
 
 @pytest.mark.parametrize("raw", [
@@ -257,7 +259,7 @@ def test_failed_merge_text_not_checked_as_draft(tmp_path):
         return inner(model, messages, **kw)
 
     reply = handle("iş", office_dir=office, call=call, env=ENV)
-    assert reply.text.startswith("Hiçbir modele ulaşamadım: hata: groq/gpt-oss-120b")
+    assert reply.text.startswith(NO_MODEL_USER_TEXT) and "groq/gpt-oss-120b" not in reply.text
     assert "uydurma olabilir: 120" not in reply.text
 
 
@@ -314,8 +316,21 @@ def test_marker_covered_by_agent_proposal(tmp_path):
     rows = store.approvals()
     assert [r["agent"] for r in rows] == ["a"]
     assert reply.pending_approvals == [rows[0]["id"]]
+    # kontrol turu 3: boş {"istek"} takvim işareti hiç açılmaz (onaylansa yazılamazdı); ajanın önerisi tek onaydır
+    assert store.approvals("covered") == [] and len(store.approvals(None)) == 1
+
+
+def test_send_marker_covered_by_agent_proposal(tmp_path):
+    # işaretin ajan önerisiyle örtülmesi mekanizması, takvim dışı türde aynen sürer
+    office = make_office(tmp_path)
+    fake = FakeModels(route(("a", "maili gönder")), agent_text="ACTION: send")
+    reply = handle("hocaya maili gönder", office_dir=office, call=fake, env=ENV)
+    store = Store(office / "memory" / "office.db")
+    rows = store.approvals()
+    assert [r["agent"] for r in rows] == ["a"]
+    assert reply.pending_approvals == [rows[0]["id"]]
     covered = store.approvals("covered")
-    assert len(covered) == 1 and covered[0]["agent"] == "secretary" and covered[0]["action"] == "calendar_write"
+    assert len(covered) == 1 and covered[0]["agent"] == "secretary" and covered[0]["action"] == "send"
 
 
 def test_instruction_inside_pasted_mail_creates_no_approval(tmp_path):

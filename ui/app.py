@@ -3,6 +3,7 @@
 import json
 import os
 import logging
+import subprocess
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -11,12 +12,16 @@ from datetime import date
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi import Body, FastAPI, HTTPException, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from urllib.parse import urlsplit
 
 from office.agent_runner import run_agent
 from office.config import load_agents, load_office
+from office.calendar_chat import CalendarChat
+from office.chat_continuity import ChatContinuity
+from office.chat_media import ChatMedia, SCENE_POLICY, VIDEO_RESULT, artifact, _run as run_chat_media
+from office.daily_chat import DailyChat, chat_key
 from office.executors import execute
 from office.scheduler import is_system_notice, parse_trigger, start as start_scheduler
 from office.secretary import handle
@@ -30,6 +35,9 @@ def _output_json(out) -> dict:
     """Ajan başına çıktı; sorular burada yer almaz (tek liste yanıtın üst düzeyindeki "sorular")."""
     data = asdict(out)
     data.pop("sources", None)  # raw sources stay inside the office
+    for receipt in ("saved_note", "saved_scene"):
+        if data.get(receipt) is None:
+            data.pop(receipt, None)
     data.pop("sorular", None)  # ham SORU satırları: kullanıcıya yalnız son kapıdan geçenler gider
     return data
 
@@ -60,6 +68,9 @@ def approval_summary(row: dict) -> str:
         return f"{_clip(p.get('summary'), 80)} | {p.get('start', '?')} - {p.get('end', '?')}"
     if action == "video_cut":
         cuts = p.get("cuts")
+        if p.get("chat_upload") and isinstance(cuts, list):
+            ranges = ", ".join(f"{a:.2f}–{b:.2f} sn" for a, b in cuts[:8])
+            return f"{_clip(p.get('display_name'), 80)} | Çıkarılacak: {ranges}. Orijinal korunur."
         return f"{_clip(p.get('input'), 100)} | {len(cuts) if isinstance(cuts, list) else '?'} kesim"
     return _clip(json.dumps(p, ensure_ascii=False))
 
@@ -90,7 +101,7 @@ def allowed_hosts_from_env(env=os.environ) -> frozenset:
     return LOCAL_HOSTS | extra
 
 
-def origin_problem(method: str, headers, allowed: frozenset) -> str | None:
+def origin_problem(method: str, headers, allowed: frozenset, *, binary=False) -> str | None:
     """Değiştiren istek başka kökenden geliyorsa nedenini döner; temizse None."""
     host = headers.get("host", "")
     if _host_name(host) not in allowed:  # her istekte: DNS rebinding ile okumayı da kapatır
@@ -113,7 +124,9 @@ def origin_problem(method: str, headers, allowed: frozenset) -> str | None:
         return "Content-Length"  # sayı değil: 500 yerine 403, handler çalışmaz
     has_body = int(length) > 0 or "transfer-encoding" in headers
     ctype = headers.get("content-type", "").split(";", 1)[0].strip().lower()
-    if has_body and ctype != "application/json":
+    if binary and (_host_name(host) not in LOCAL_HOSTS or source is None or ctype != "application/octet-stream"):
+        return "yerel video yüklemesi"
+    if has_body and ctype != ("application/octet-stream" if binary else "application/json"):
         return "Content-Type"
     return None
 
@@ -126,6 +139,10 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
     office = load_office(office_dir / "office.yaml")
     store = Store(office_dir / office.get("db_path", "memory/office.db"))
     agents_dir = office_dir / office.get("agents_dir", "agents")
+    daily = DailyChat(office_dir, agents_dir)
+    continuity = ChatContinuity()
+    calendar_chat = CalendarChat(store)
+    media = ChatMedia(office_dir, agents_dir, store)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -142,15 +159,35 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
 
     @app.middleware("http")
     async def origin_guard(request, call_next):
-        problem = origin_problem(request.method, request.headers, allowed)
+        problem = origin_problem(request.method, request.headers, allowed, binary=request.url.path == "/chat/upload")
         if problem:
             return JSONResponse({"detail": f"İzin yok: istek panelin kendi adresinden gelmiyor ({problem})."},
                                 status_code=403)
         return await call_next(request)
 
     @app.get("/", response_class=HTMLResponse)
+    @app.get("/sohbet", response_class=HTMLResponse)
+    def chat():
+        return INDEX.with_name("dot-chat.html").read_text(encoding="utf-8")
+
+    @app.get("/panel", response_class=HTMLResponse)
     def index():
-        return INDEX.read_text()
+        return INDEX.read_text(encoding="utf-8")
+
+    @app.post("/chat/upload")
+    async def upload_clip(request: Request, chat_id: str, name: str):
+        return await media.upload(request, chat_key(chat_id), name)
+
+    @app.get("/chat/output/{section}/{name}")
+    def open_output(request: Request, section: str, name: str):
+        if _host_name(request.headers.get("host", "")) not in LOCAL_HOSTS or not artifact(office_dir, section, name):
+            raise HTTPException(404, "Çıktı bulunamadı.")
+        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                   "Referrer-Policy": "no-referrer"}
+        if section == "scenes":
+            headers["Content-Security-Policy"] = SCENE_POLICY
+        return FileResponse(office_dir / "outbox" / section / name,
+                            media_type="video/mp4" if section == "video" else "text/html", headers=headers)
 
     @app.post("/task")
     def task(body: dict = Body(...)):
@@ -158,7 +195,19 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         if not sentence:
             raise HTTPException(400, "Boş görev")
         started = time.monotonic()
-        reply = handler(sentence, office_dir=office_dir, from_user=True)
+        key = chat_key(body.get("chat_id"))
+        reply = media.plan(key, body["attachment"], sentence) if body.get("attachment") else None
+        if reply is None:
+            reply = calendar_chat.respond(key, sentence)
+        if reply is None and key:
+            reply = daily.respond(key, sentence)
+        if reply is None:
+            history = continuity.get(key)
+            context = {"chat_context": history} if history else {}
+            reply = handler(sentence, office_dir=office_dir, from_user=True, **context)
+            daily.remember(key, reply)
+        sensitive = _has_sensitive(reply, office_dir)
+        continuity.add(key, sentence, reply, hidden=sensitive or bool(reply.pending_approvals))
         try:  # kayıt hatası kullanıcı cevabını asla bozmaz
             store.add_conversation(sentence, getattr(reply, "kind", None), reply.text,
                                    round((time.monotonic() - started) * 1000))
@@ -171,7 +220,16 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
             "outputs": [_output_json(o) for o in reply.outputs],
             "pending_approvals": reply.pending_approvals,
         }
-        if _has_sensitive(reply, office_dir):  # yalnız hassassa eklenir: panel sonucu örter, kullanıcı basınca açar
+        links = []
+        for output in reply.outputs:
+            receipt = output.saved_scene
+            if receipt and receipt.startswith("outbox/scenes/"):
+                link = artifact(office_dir, "scenes", receipt.removeprefix("outbox/scenes/"))
+                if link:
+                    links.append(link)
+        if links:
+            result["artifacts"] = links
+        if sensitive:  # yalnız hassassa eklenir: panel sonucu örter, kullanıcı basınca açar
             result["sensitive"] = True
         return result
 
@@ -188,7 +246,20 @@ def create_app(office_dir: Path = Path("."), handler=handle, load_env: bool = Tr
         except ValueError as exc:
             raise HTTPException(409, str(exc))
         if row["status"] == "approved":
-            row["result"] = execute(row, office_dir)
+            if row.get("action") == "video_cut" and row.get("payload", {}).get("chat_upload"):
+                source = Path(row["payload"].get("input", ""))
+                try:
+                    if source.parent != media.folder or source.resolve() != source or not source.is_file():
+                        row["result"] = "uygulanmadı: yüklenen video artık bulunamıyor"
+                    else:
+                        row["result"] = execute(row, office_dir, run=run_chat_media)
+                except (OSError, subprocess.SubprocessError):
+                    row["result"] = "uygulanmadı: video oluşturulamadı veya süre sınırına ulaştı"
+            else:
+                row["result"] = execute(row, office_dir)
+            if match := VIDEO_RESULT.fullmatch(row["result"] or ""):
+                if link := artifact(office_dir, "video", match[1]):
+                    row["artifact"] = link
             try:
                 spec = load_agents(agents_dir).get(row.get("agent"))
             except Exception:

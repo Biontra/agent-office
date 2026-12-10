@@ -39,8 +39,9 @@ class ModelResult:
 
 class NoModelAvailable(RuntimeError):
     def __init__(self, tried: list[str], no_key: list[str] | None = None, quota: list[str] | None = None,
-                 errors: list[str] | None = None):
+                 errors: list[str] | None = None, empty: list[str] | None = None):
         self.tried = list(tried)
+        self.empty = list(empty or [])  # models that answered, but with empty text (also listed in errors)
         self.no_key = list(no_key or [])
         self.quota = list(quota or [])
         self.errors = list(errors or [])
@@ -52,6 +53,32 @@ class NoModelAvailable(RuntimeError):
         if self.errors:
             parts.append("hata: " + ", ".join(self.errors))
         super().__init__("Hiçbir modele ulaşamadım: " + ("; ".join(parts) if parts else ", ".join(self.tried)))
+        log.warning("%s", self)  # teknik ayrıntı loga; kullanıcıya NO_MODEL_USER_TEXT gider (user_text)
+
+
+# Kullanıcıya giden sade metin. İstisnanın str()'i teknik kalır (loglar, izler, iç kararlar onu okur).
+NO_MODEL_USER_TEXT = ("Şu an hiçbir yapay zekâ modeline ulaşamadım. İnternet bağlantısını ya da "
+                      "model ayarlarını kontrol edip tekrar dene.")
+_NO_MODEL_PART = r"(?:atlandı \((?:anahtar yok|kota)\)|hata): [^;\n`]*"
+_NO_MODEL_TECH = re.compile(r"Hiçbir modele ulaşamadım: (?:" + _NO_MODEL_PART + r"(?:; " + _NO_MODEL_PART
+                            + r")*|[^;\n`]*)")
+
+
+def user_text(text: str) -> str:
+    """Kullanıcıya giden metindeki teknik "Hiçbir modele ulaşamadım: ..." parçaları sade metne çevrilir."""
+    return _NO_MODEL_TECH.sub(NO_MODEL_USER_TEXT, text) if text else text
+
+
+def only_empty(exc: "NoModelAvailable") -> bool:
+    """Every attempted model answered, all with empty text (no real failure): callers keep their old
+    empty-answer path (FIXED_QUESTION etc.) instead of crashing."""
+    return bool(exc.errors) and exc.errors == exc.empty
+
+
+def only_empty_nothing_skipped(exc: "NoModelAvailable") -> bool:
+    """only_empty, and no model was skipped for a missing key or a spent quota: else that skip is the real
+    error and is shown, not hidden behind an "every model answered empty" message."""
+    return only_empty(exc) and not exc.no_key and not exc.quota
 
 
 def provider_of(model: str) -> str:
@@ -79,6 +106,16 @@ def _get(obj, key):
 
 
 THINK_BLOCK = re.compile(r"<think>.*?(?:</think>|\Z)", re.S | re.I)
+# Any model (openrouter/nvidia/nemotron too) may open with its reasoning: a LEADING block is never the answer.
+# A <think> mentioned later in the text is kept outside qwen3 (it may be the answer's own content).
+LEADING_THINK = re.compile(r"\A\s*(?:<think>.*?(?:</think>|\Z)\s*)+", re.S | re.I)
+# A closing tag with no opening one before it (the template opened <think> in the prompt): everything up to
+# it is reasoning ("düşünce\n</think>\nCevap" -> "Cevap").
+ORPHAN_THINK_END = re.compile(r"\A(?:(?!<think>).)*?</think>\s*", re.S | re.I)
+# Outside qwen3 the orphan tag counts only at a line edge ("düşünce\n</think>\nCevap",
+# "düşünce </think>\nCevap"); inside a line ("Etiket </think> budur.") it is the answer's own text.
+ORPHAN_THINK_LINE = re.compile(r"\A(?:(?:(?!<think>).)*?\n)?[ \t]*</think>\s*"
+                               r"|\A(?:(?!<think>).)*?</think>[ \t]*\n\s*", re.S | re.I)
 # The name in the config is the name called and recorded. Local fallbacks use `qwen3:8b`;
 # the thinking-only `qwen3:4b` build is not used (think=false leaks its reasoning).
 
@@ -90,8 +127,11 @@ def _is_qwen3(model: str) -> bool:
 def _parse(resp, model: str = "") -> tuple[str, int, int]:
     choice = _get(resp, "choices")[0]
     text = _get(_get(choice, "message"), "content") or ""
-    if _is_qwen3(model):  # only the local qwen3 family emits <think>; elsewhere the text is the answer
+    text = (ORPHAN_THINK_END if _is_qwen3(model) else ORPHAN_THINK_LINE).sub("", text, count=1)
+    if _is_qwen3(model):  # the local qwen3 family: every <think> block is reasoning
         text = THINK_BLOCK.sub("", text).strip()
+    else:  # every other model: a leading reasoning block is dropped; nothing left = empty answer
+        text = LEADING_THINK.sub("", text)
     usage = _get(resp, "usage") or {}
     return text, int(_get(usage, "prompt_tokens") or 0), int(_get(usage, "completion_tokens") or 0)
 
@@ -197,6 +237,7 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
     no_key: list[str] = []
     skipped_quota: list[str] = []
     errors: list[str] = []
+    empty: list[str] = []
     attempted = False
     for model in candidates:
         if not provider_has_key(model, env):
@@ -218,8 +259,14 @@ def complete(chain: list[str], messages: list[dict], *, store: Store, task_id: s
             continue
         seconds = time.monotonic() - start
         cost = _cost(resp)
+        if not text.strip():  # an empty answer is no answer: live week-tracker-08 returned "" and stopped there
+            store.log_trace(task_id, agent, model, tin, tout, seconds, cost, "error")
+            log.warning("model call failed: %s -> empty answer", model)
+            errors.append(model)
+            empty.append(model)
+            continue
         store.log_trace(task_id, agent, model, tin, tout, seconds, cost, "ok")
         return ModelResult(text, model, tin, tout, seconds, cost)
     if not attempted:
         store.log_trace(task_id, agent, ",".join(chain), 0, 0, 0.0, 0.0, "error")
-    raise NoModelAvailable(chain, no_key, skipped_quota, errors)
+    raise NoModelAvailable(chain, no_key, skipped_quota, errors, empty)

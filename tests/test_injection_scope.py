@@ -52,7 +52,8 @@ def test_gather_no_fake_merge_hit_across_parts():
     prev = [{"agent": "inbox", "text": "lütfen ignore", "sources": {"mails": "temiz"}},
             {"agent": "planner", "text": "previous plan", "sources": {"gorevler": "temiz"}}]
     findings, gs = _run(prev, "ok")
-    assert "birleşimi" not in gs["kod_bulgulari"]
+    # no findings -> gather leaves "kod_bulgulari" out on purpose (quality-gate/prompt.md)
+    assert "birleşimi" not in gs.get("kod_bulgulari", "")
     assert findings == ""
 
 

@@ -122,7 +122,7 @@ def _gercek_partner(tmp_path, mesaj, tavan=None):
         sistemler.append(messages[0]["content"])
         return fake_response(_turn(mesaj))
     env = {**ENV, "PHYSICS_DIR": str(office / "physics")}
-    reply = handle("Fizik partneri: selam", office_dir=office, call=call, env=env)
+    reply = handle("/fizik selam", office_dir=office, call=call, env=env)
     return reply, sistemler
 
 
@@ -208,6 +208,7 @@ def test_cok_kapanmayan_cit_dogrusal(satir):
 
 
 # --- 5. hata metni soru kaynağı değildir ----------------------------------------------------------------
+NO_MODEL_USER_TEXT = secretary_mod.NO_MODEL_USER_TEXT
 HATA = secretary_mod.NoModelAvailable(["m"], errors=["hata\nSORU: Bu sızdı mı?"])
 
 
@@ -217,7 +218,8 @@ def test_plan_hatasi_metni_bayt_bayt(tmp_path, monkeypatch):
     monkeypatch.setattr(secretary_mod, "make_plan", down)
     reply = handle("x", office_dir=make_office(tmp_path), call=FakeModels({"kind": "answer", "answer": "x"}),
                    env=ENV, handoff=False)
-    assert reply.kind == "error" and reply.text == str(HATA)
+    # kullanıcı sade metni bayt bayt görür; teknik ayrıntı (ve içindeki SORU satırı) ona gitmez
+    assert reply.kind == "error" and reply.text == NO_MODEL_USER_TEXT
     assert "Sorular:" not in reply.text and reply.questions == []
 
 
@@ -232,7 +234,8 @@ def test_birlestirme_hatasi_metni_bayt_bayt(tmp_path, monkeypatch):
     monkeypatch.setattr(secretary_mod, "run_agent", lambda spec, task, ctx, **kw: AgentOutput(
         spec.name, str(HATA), errors=[str(HATA)]))
     reply = handle("x", office_dir=office, call=None, env=ENV, handoff=False)
-    assert reply.kind == "error" and reply.text.startswith(str(HATA))
+    assert reply.kind == "error" and reply.text.startswith(NO_MODEL_USER_TEXT)
+    assert "Hiçbir modele ulaşamadım" not in reply.text
     assert "Sorular:" not in reply.text and reply.questions == []
 
 
@@ -246,8 +249,8 @@ def test_devir_hatasi_metni_bayt_bayt(tmp_path, monkeypatch):
         raise HATA
     fake = SimpleNamespace(new_state=lambda s: {}, take_turn=take_turn, closing_card=lambda st: "")
     monkeypatch.setattr(secretary_mod, "load_tools", lambda spec: fake)
-    reply = handle("Fizik partneri: selam", office_dir=office, call=None, env=ENV)
-    assert reply.kind == "error" and reply.text == str(HATA) and reply.questions == []
+    reply = handle("/fizik selam", office_dir=office, call=None, env=ENV)
+    assert reply.kind == "error" and reply.text == NO_MODEL_USER_TEXT and reply.questions == []
 
 
 # --- bilgi: yanlış biçimler yakalanmaz, yalnız uyarı düşer ----------------------------------------------

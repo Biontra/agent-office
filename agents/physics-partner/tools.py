@@ -10,7 +10,7 @@ from pathlib import Path
 from office.agent_runner import SKILLS_DIR, UNTRUSTED_NOTE
 from office.guard import wrap_untrusted
 from office.mcp_client import McpUnavailable, call_tool
-from office.models import complete
+from office.models import NoModelAvailable, complete, only_empty_nothing_skipped
 from office.pdf_index import PdfIndex
 from office.skills import load_skills
 from office.secretary import soru_sayisi  # TEK sayım: ortak ISARETLER kümesi, link içi "?" ve "??" tek soru
@@ -169,10 +169,15 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
         user += f"\n\nKaynaklar:\n{blocks}"
     messages = [{"role": "system", "content": _system_prompt()}, {"role": "user", "content": user}]
     for attempt in range(2):
-        result = complete(chain or DEFAULT_CHAIN, messages, store=store, task_id=task_id,
-                          agent="physics-partner", call=call, env=env)
         try:
-            turn = _extract_json(result.text)
+            text = complete(chain or DEFAULT_CHAIN, messages, store=store, task_id=task_id,
+                            agent="physics-partner", call=call, env=env).text
+        except NoModelAvailable as exc:
+            if not only_empty_nothing_skipped(exc):  # a key/quota skip is the real error: shown
+                raise
+            text = ""  # all models empty: the old path (bad JSON, retry, then FIXED_QUESTION)
+        try:
+            turn = _extract_json(text)
             issues = check_turn(turn, sources)
         except (ValueError, json.JSONDecodeError):
             turn, issues = None, ["cevap çözülebilir JSON değil"]
@@ -183,15 +188,33 @@ def take_turn(sentence: str, state: dict, *, store, task_id: str, call=None, env
         messages = messages + [{"role": "user", "content":
                                 "Önceki cevabın kabul edilmedi: " + "; ".join(issues)
                                 + ". Aynı JSON biçiminde, düzelterek yeniden yaz."}]
+    # Keep a fallback useful for an explicit comparison without inventing a claim or answering it.
+    claim = re.match(r"^Bence [^.!?<>\n]{10,160}(?:[.!](?=\s|$)|$)", sentence, re.I)
+    if claim and re.search(r"\bdaha (?:az|çok|hızlı|yavaş|büyük|küçük)\b", claim[0], re.I):
+        own = claim[0]
+        msg = f"«{own[6:].rstrip('.!')}» iddianı hangi gözlem yanlış çıkarırdı?"
+        turn = {"hamle": "soru", "mesaj": msg, "iddia_mi": True}
+        return msg, apply_turn(state, turn, own), "soru"
     return FIXED_QUESTION, state, "soru"
 
 
+SENTENCE_TASK = ("kullanici_cumlesi kaynağındaki cümleye tek bir 'nasıl biliyoruz?' türü soruyla karşılık ver: "
+                 "onun kendi ifadesine değin. "
+                 "Cevabı, formülü ya da ayırıcı testi söyleme; isterse topu ona geri at (ne gözlerse ayırt "
+                 "edebileceğini sor). İddiayı onun yerine yazma; isterse kendi cümlesiyle yazmasını iste. "
+                 "Düz metin, tek soru işareti, JSON yok.")
+
+
 def gather(task: str, context: dict) -> dict[str, str]:
-    """Proactive path (outside a session): the newest Warm-Up paper and one task."""
+    """Proactive path (outside a session): the newest Warm-Up paper and one task. A user's sentence (no
+    trigger) gets a task about that sentence; a scheduled run keeps the fixed "how do we know" task."""
     folder = physics_dir()
     papers = [p for p in folder.glob("*") if p.is_file() and "warmup" in p.name.lower().replace("-", "").replace("_", "")]
     papers.sort(key=lambda p: (p.stat().st_mtime, p.name))
-    out = {"gorev": "tek bir 'nasıl biliyoruz?' sorusu hazırla (düz metin, tek soru işareti, JSON yok)"}
+    if task.strip() and not context.get("trigger"):  # a user's own sentence (not a scheduled run)
+        out = {"gorev": SENTENCE_TASK, "kullanici_cumlesi": task.strip()}
+    else:
+        out = {"gorev": "tek bir 'nasıl biliyoruz?' sorusu hazırla (düz metin, tek soru işareti, JSON yok)"}
     if papers:
         out["warmup"] = papers[-1].read_text(errors="replace")[:MAX_SOURCE_CHARS]
     return out

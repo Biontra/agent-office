@@ -2,7 +2,7 @@
 <html lang="tr">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.170.0/; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.180.0/; style-src 'unsafe-inline'; connect-src 'none'; img-src data: blob:; media-src blob:; form-action 'none'">
 <title>__TITLE__</title>
 <style>
   html, body { margin: 0; background: #000; height: 100%; overflow: hidden; }
@@ -13,8 +13,8 @@
 </style>
 <script type="importmap">
 { "imports": {
-  "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
-  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  "three": "https://cdn.jsdelivr.net/npm/three@0.180.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.180.0/examples/jsm/"
 } }
 </script>
 </head>
@@ -46,7 +46,14 @@ const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDraw
 renderer.setSize(1080, 1920, false);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(50, 1080 / 1920, 0.1, 100);
+camera.position.set(0, 0, 5);  // default view; buildScene may move it
 buildScene(THREE, scene, camera, renderer);
+let lit = false;
+scene.traverse((o) => { if (o.isLight) lit = true; });
+if (!lit) {  // lit materials (Standard/Phong/Lambert) are black without a light
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.5));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.5); sun.position.set(3, 5, 4); scene.add(sun);
+}
 
 const fixed = new URLSearchParams(location.search).get("t");
 let start = performance.now();

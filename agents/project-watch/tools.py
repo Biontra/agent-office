@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from pathlib import Path
 
 import yaml
@@ -21,9 +22,23 @@ def _git(repo: Path, *args: str) -> str | None:
     return res.stdout.strip() if res.returncode == 0 else None
 
 
+def days_ago(epoch: int, now: float | None = None) -> str:
+    """Turkish age from the commit time; git's %cr is English ("3 days ago")."""
+    days = max(0, int(((time.time() if now is None else now) - epoch) // 86400))
+    return "bugün, 0 gün önce" if days == 0 else f"{days} gün önce"
+
+
+def _last_commit(path: Path) -> str:
+    raw = _git(path, "log", "-1", "--format=%h%x00%s%x00%ct")
+    if not raw:
+        return ""
+    sha, subject, stamp = (raw.split("\x00") + ["", ""])[:3]
+    return f"{sha} {subject} ({days_ago(int(stamp))})" if stamp.strip().isdigit() else f"{sha} {subject}"
+
+
 def scan_repo(path: Path) -> dict:
     path = Path(path)
-    status = _git(path, "status", "--porcelain", "--untracked-files=all") or ""
+    status = _git(path, "status", "--porcelain", "--untracked-files=all")
     ahead = _git(path, "rev-list", "--count", "@{u}..HEAD")
     note = None
     for name in HANDOFF_FILES:
@@ -34,9 +49,9 @@ def scan_repo(path: Path) -> dict:
     return {
         "path": str(path),
         "branch": _git(path, "symbolic-ref", "--short", "HEAD") or _git(path, "rev-parse", "--short", "HEAD") or "?",
-        "uncommitted": len([ln for ln in status.splitlines() if ln.strip()]),
+        "uncommitted": len([ln for ln in status.splitlines() if ln.strip()]) if status is not None else None,
         "ahead": int(ahead) if ahead and ahead.isdigit() else None,
-        "last_commit": _git(path, "log", "-1", "--format=%h %s (%cr)") or "",
+        "last_commit": _last_commit(path),
         "handoff_note": note,
     }
 
@@ -74,7 +89,7 @@ def _summary(info: dict, prs: str | None) -> str:
     lines = [
         f"repo: {Path(info['path']).name} ({info['path']})",
         f"dal: {info['branch']}",
-        f"commit edilmemiş dosya: {info['uncommitted']}",
+        f"commit edilmemiş dosya: {info['uncommitted'] if info['uncommitted'] is not None else 'okunamadı'}",
         f"gönderilmemiş commit: {'bilinmiyor (uzak dal yok)' if info['ahead'] is None else info['ahead']}",
         f"son commit: {info['last_commit'] or '(commit yok)'}",
     ]

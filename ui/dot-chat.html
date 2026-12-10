@@ -1,0 +1,142 @@
+<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Agent Office</title>
+<style>
+*{box-sizing:border-box}[hidden]{display:none!important}body{margin:0;font:16px/1.5 -apple-system,system-ui,sans-serif;background:#f5f2ea;color:#202822}button,input{font:inherit}button{cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid #456d4a;outline-offset:3px}header{background:#f5f2ea;border-bottom:1px solid #dfded3;position:sticky;top:0;z-index:1}.rail{max-width:760px;margin:auto;min-height:68px;padding:10px 18px;display:flex;align-items:center;gap:12px}.mark{width:34px;height:34px;display:grid;place-items:center;border-radius:11px;background:#254c32;color:#f5f2ea;font-size:24px}.name{font-weight:720;line-height:1.15}.name small{display:block;font-weight:500;color:#505e53;font-size:12px;margin-top:4px}.old{margin-left:auto;color:#384d40;font-size:12px}main{max-width:760px;margin:auto;padding:36px 18px 130px;min-height:72vh}.messages{display:flex;flex-direction:column;gap:17px}.agent,.user,.pending{border-radius:18px;padding:14px 17px;max-width:90%;overflow-wrap:anywhere;white-space:pre-wrap}.agent{background:#fffdf9;border:1px solid #e3dfd4;align-self:flex-start}.user{background:#dce9db;align-self:flex-end;border-bottom-right-radius:5px}.pending{align-self:flex-start;color:#4d5b50;font-size:13px;padding:2px 6px}.approval{margin-top:11px;padding-top:10px;border-top:1px solid #e3dfd4;white-space:normal}.approval p{margin:0 0 8px;white-space:pre-wrap}.approval button,.reveal{border:1px solid #cbd3c9;background:none;border-radius:8px;color:#254c32;padding:5px 10px;margin-right:5px;font-size:13px}.composer-wrap{position:fixed;bottom:0;left:0;width:100%;background:#f5f2ea;border-top:1px solid #dfded3;padding:11px 0 calc(12px + env(safe-area-inset-bottom));}.composer{max-width:760px;display:flex;gap:8px;margin:auto;padding:0 18px}.composer input{flex:1;min-width:0;border:1px solid #cfcec1;border-radius:14px;background:#fffdf9;padding:11px 13px;color:inherit}.composer button{border:0;border-radius:12px;background:#254c32;color:white;padding:0 15px;font-weight:650}.composer button:disabled{opacity:.6}@media(max-width:600px){.rail{min-height:60px}main{padding-top:25px}.agent,.user{max-width:94%}.old{max-width:105px;text-align:right}}
+.attach-label{border:1px solid #cfcec1;border-radius:12px;padding:9px 10px;cursor:pointer;font-size:13px;white-space:nowrap;color:#254c32}.file-status{margin:0 auto 6px;padding:0 18px;max-width:760px;font-size:13px;color:#384d40}.file-status button{margin-left:8px}.artifact-link{display:block;margin-top:10px;color:#254c32;font-weight:650}.file-status:empty{display:none}
+</style></head><body><header><div class="rail"><span class="mark" aria-hidden="true">·</span><div class="name">Agent Office<small>Tek sohbet</small></div><a class="old" href="/panel">Yönetim</a></div></header>
+<main><div id="messages" class="messages" role="log" aria-live="polite"><div class="agent">Bugün hangi işi halledelim?</div></div>
+</main>
+<footer class="composer-wrap"><div id="file-status" class="file-status" aria-live="polite"></div><form class="composer" id="task"><label class="attach-label" for="video-file">Video ekle</label><input id="video-file" type="file" accept="video/*,.mkv,.mov,.m4v,.webm" style="position:absolute;width:1px;height:1px;opacity:0"><input id="sentence" aria-label="Mesajın" placeholder="Bir iş yaz…" autocomplete="off" required><button id="send" type="submit">Gönder</button></form></footer>
+<script>
+const el=id=>document.getElementById(id), log=el('messages');
+const chat_id=globalThis.crypto?.randomUUID?.();
+let attached=null, selected=null;
+const file=el('video-file'), status=el('file-status');
+function setFileStatus(text){
+ status.textContent=text;
+ if(selected||attached){
+  const clear=document.createElement('button');clear.type='button';clear.textContent='Kaldır';
+  clear.onclick=()=>{attached=selected=null;file.value='';status.textContent='';};
+  status.append(clear);
+ }
+}
+file.addEventListener('change',()=>{
+ if(!file.files.length)return;
+ selected=file.files[0];attached=null;setFileStatus(selected.name+' seçildi');el('sentence').focus();
+});
+async function api(path, body){
+ const r=await fetch(path,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const data=await r.json();
+ if(!r.ok) throw Error(typeof data.detail==='string'?data.detail:'İşlem tamamlanmadı.');
+ return data;
+}
+function node(cls,text,parent=log){const n=document.createElement('div');n.className=cls;n.textContent=text;parent.append(n);return n;}
+function end(){window.scrollTo(0,document.body.scrollHeight);}
+// Arka uçun sabit denetim başlıkları (office/secretary.py: _who_did_what, _quality_findings). Ayırma yalnız bu başlıklara dayanır.
+const AUDIT_HEAD=/(^|\n\n)(İç notlar:|Kim ne yaptı:|Kalite denetçisinin kod bulguları:)/;
+function fill(box,text){
+ const m=AUDIT_HEAD.exec(text);
+ if(!m){box.textContent=text;return;}
+ const cut=m.index+m[1].length, rest=text.slice(cut).split(/\n\n/);
+ const shown=p=>p.startsWith('Onayını bekliyor')||p.startsWith('Sorular:');
+ const keep=rest.filter(shown), audit=rest.filter(p=>!shown(p)).join('\n\n');
+ box.textContent=text.slice(0,cut).replace(/\s+$/,'');
+ const d=document.createElement('details');d.className='audit';
+ const s=document.createElement('summary');s.textContent='Ayrıntılar';
+ const body=document.createElement('div');body.textContent=audit;body.style.cssText='margin-top:6px;font-size:13px;color:#505e53';
+ d.append(s,body);box.append(d);
+ if(keep.length){const k=document.createElement('div');k.textContent=keep.join('\n\n');k.style.marginTop='8px';box.append(k);}
+}
+function response(text,sensitive){
+ const box=node('agent','');
+ if(!sensitive){fill(box,text);return box;}
+ const b=document.createElement('button');b.className='reveal';b.textContent='Hassas yanıtı göster';box.append(b);
+ b.onclick=()=>{const t=document.createElement('span');b.replaceWith(t);fill(t,text);end();};return box;
+}
+function showArtifacts(entries, box){
+ for(const item of entries||[]){
+  if(typeof item.url!=='string'||!item.url.startsWith('/chat/output/'))continue;
+  const a=document.createElement('a');a.className='artifact-link';a.href=item.url;
+  a.target='_blank';a.rel='noopener';a.textContent=item.label;box.append(a);
+ }
+}
+function calendarReceipt(d){
+ if(d.action!=='calendar_write')return null;
+ if(d.detail!==undefined){
+  // 409: onay artık beklemede değil (ör. "5: zaten cancelled")
+  const m=/zaten (\w+)\s*$/.exec(String(d.detail));if(!m)return null;
+  if(m[1]==='approved')return 'Bu onay zaten verilmişti.';
+  if(m[1]==='rejected')return 'Bu onay zaten reddedilmişti.';
+  return 'Onay süresi doldu, takvime eklemedim.';
+ }
+ if(d.status==='rejected')return 'Reddedildi, takvime eklemedim.';
+ if(d.status!=='approved')return 'Onay süresi doldu, takvime eklemedim.';
+ const r=String(d.result||''),p=d.payload||{};
+ if(r.startsWith('takvime eklendi:')){
+  const m=/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(p.start||''));
+  return 'Eklendi: '+(p.summary||r.slice(16).trim())+(m?' - '+m[3]+'.'+m[2]+'.'+m[1]+' '+m[4]+':'+m[5]:'')+' (yerel takvim).';
+ }
+ const why={'uygulanmadı: eksik bilgi':"tarih, saat ya da başlık eksik. Örnek: yarın 15:00'e fizik quizi ekle",
+  'uygulanmadı: takvim yazılamadı':'takvim dosyasına yazılamadı'}[r];
+ return 'Eklenemedi: '+(why||r.replace(/^uygulanmadı:\s*/,'')||'takvimden sonuç dönmedi')+'.';
+}
+function calendarCard(a){
+ const p=a.payload||{},at=v=>/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(String(v||''));
+ const s=at(p.start),e=at(p.end);
+ if(!s||!p.summary)return a.summary||'İşlem ayrıntısı yok.';
+ return 'Takvime eklenecek: '+p.summary+' - '+s[3]+'.'+s[2]+'.'+s[1]+' '+s[4]+':'+s[5]+(e?'-'+e[4]+':'+e[5]:'');
+}
+async function showApprovals(ids, parent){
+ if(!Array.isArray(ids)||!ids.length)return;
+ const requested=new Set(ids.map(Number));
+ for(const a of await api('/approvals')){
+  if(!requested.has(Number(a.id)))continue;
+  const section=node('approval','',parent);
+  // Do not expose approval payload before explicit reveal.
+  const summary=document.createElement('p');summary.hidden=true;
+  const details=document.createElement('button');details.textContent='Onay isteğini incele';section.append(details,summary);
+  const buttons=[];
+  for(const [label,choice] of [['Onayla',true],['Reddet',false]]){
+   const b=document.createElement('button');b.textContent=label;b.hidden=true;section.append(b);buttons.push(b);
+   b.onclick=async()=>{buttons.forEach(x=>x.disabled=true);try{
+     const decision=await api('/approvals/'+encodeURIComponent(a.id),{approved:choice});
+     section.replaceChildren();
+     let t=decision.status==='approved'?'Onaylandı.':'Reddedildi.';
+     if(decision.artifact){
+      t='Düzenlenen video hazır. Orijinal değişmedi.';
+      if(decision.action==='video_cut'){attached=selected=null;file.value='';setFileStatus('');}
+     }
+     else if(decision.status==='approved'&&decision.result)t+=' '+String(decision.result);
+     const cal=calendarReceipt({...decision,payload:a.payload});if(cal)t=cal;
+     const receipt=response(t,decision.sensitive&&!cal);if(decision.artifact)showArtifacts([decision.artifact],receipt);end();
+   }catch(err){const cal=calendarReceipt({action:a.action,detail:err instanceof Error?err.message:'',payload:a.payload});
+     if(cal){section.replaceChildren();response(cal,false);end();return;}
+     node('pending','Onay işlemi doğrulanmadı.',section);buttons.forEach(x=>x.disabled=false);}};
+  }
+  details.onclick=()=>{summary.textContent=a.action==='calendar_write'?calendarCard(a):(a.summary||'İşlem ayrıntısı yok.');summary.hidden=false;buttons.forEach(x=>x.hidden=false);details.remove();end();};
+  if(a.action==='calendar_write')details.onclick();  // takvim kartı: başlık, tarih ve saat hemen görünür
+ }
+}
+el('task').addEventListener('submit',async e=>{
+ e.preventDefault();const sentence=el('sentence').value.trim();if(!sentence||el('send').disabled)return;
+ node('user',sentence);el('sentence').value='';el('send').disabled=true;file.disabled=true;
+ const busy=node('pending','Üzerinde çalışıyorum…');end();
+ try{
+   if(selected){
+     const upload=selected;
+     if(upload.size>64*1024*1024)throw Error('Video en fazla 64 MB olabilir.');
+     const params=new URLSearchParams({chat_id,name:upload.name});
+     const res=await fetch('/chat/upload?'+params,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:upload});
+     const uploaded=await res.json();
+     if(!res.ok)throw Error(uploaded.detail||'Video yüklenemedi.');
+     selected=null;attached=uploaded.id;setFileStatus(upload.name+' bağlı · '+uploaded.duration+' sn');
+   }
+   const r=await api('/task',{sentence,chat_id,attachment:attached});busy.remove();
+   const t=typeof r.text==='string'&&r.text.trim()?r.text:'Bu görev için bir yanıt dönmedi.';
+   // Keep a single result in chat; no raw trace or duplicated question list.
+   const box=response(r.artifacts?.length&&t.startsWith('Sahne kaydedildi:')?'Sahne hazır.':t,r.sensitive);
+   if(!r.sensitive)showArtifacts(r.artifacts,box);
+   try{await showApprovals(r.pending_approvals,box);}catch{node('pending','Onay isteği şu an yüklenemedi.',box);}
+ }catch(err){busy.textContent=err instanceof Error&&err.message!=='Failed to fetch'?err.message:'Bu işi tamamlayamadım. İstersen yeniden gönder.';el('sentence').value=sentence;}
+ finally{el('send').disabled=false;file.disabled=false;end();}
+});
+</script></body></html>

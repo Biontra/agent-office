@@ -73,11 +73,28 @@ def test_think_block_is_stripped(store):
 
 
 def test_unclosed_think_block_is_dropped(store):
+    # unclosed <think> = only reasoning, no answer: it is stripped, the empty rest is no answer,
+    # so the next fallback answers; the reasoning never reaches the user
+    def call(model, messages, **kw):
+        return fake_response("<think>yarım kaldı" if model == "ollama/qwen3:8b" else "Ankara.")
+
+    r = complete(["ollama/qwen3:8b", "ollama/llama3.2:3b"], MSG, store=store, task_id="t", agent="a",
+                 call=call, env={})
+    assert r.text == "Ankara." and r.model == "ollama/llama3.2:3b"
+    assert "think" not in r.text and "yarım" not in r.text
+    assert [t["status"] for t in store.traces("t")] == ["error", "ok"]
+
+
+def test_unclosed_think_block_only_model_is_empty_error(store):
     def call(model, messages, **kw):
         return fake_response("<think>yarım kaldı")
 
-    r = complete(["ollama/qwen3:8b"], MSG, store=store, task_id="t", agent="a", call=call, env={})
-    assert "think" not in r.text and "yarım" not in r.text
+    try:
+        complete(["ollama/qwen3:8b"], MSG, store=store, task_id="t", agent="a", call=call, env={})
+    except models.NoModelAvailable as exc:
+        assert exc.empty == ["ollama/qwen3:8b"] and "yarım" not in str(exc)
+    else:
+        raise AssertionError("beklenen hata gelmedi")
 
 
 def _load(name):
@@ -130,3 +147,38 @@ def test_empty_config_falls_back_to_instruct_model():
     assert local_chain(chain) == ["ollama/qwen3:8b"]
     assert local_chain(["groq/x"]) == ["ollama/qwen3:8b"]
     assert "ollama/qwen3:4b" not in chain
+
+
+# --- madde 2: yalnız düşünce bloğu her modelde ayıklanır, kalan boşsa sonraki modele düşülür -------------
+def test_cloud_think_only_answer_falls_to_next_model(store):
+    def call(model, messages, **kw):
+        if model == "openrouter/nvidia/nemotron":
+            return fake_response("<think>kullanıcı fizik soruyor, önce\nşunu düşüneyim</think>\n")
+        return fake_response("Ankara.")
+
+    r = complete(["openrouter/nvidia/nemotron", "groq/llama"], MSG, store=store, task_id="t", agent="a",
+                 call=call, env={"OPENROUTER_API_KEY": "k", "GROQ_API_KEY": "k"})
+    assert r.text == "Ankara." and r.model == "groq/llama"
+    assert [t["status"] for t in store.traces("t")] == ["error", "ok"]
+
+
+def test_cloud_leading_think_block_is_stripped(store):
+    def call(model, messages, **kw):
+        return fake_response("<think>uzun düşünce</think>\n\nCevap: 42.")
+
+    r = complete(["openrouter/nvidia/nemotron"], MSG, store=store, task_id="t", agent="a", call=call,
+                 env={"OPENROUTER_API_KEY": "k"})
+    assert r.text == "Cevap: 42."
+
+
+def test_cloud_unclosed_think_only_is_empty_error(store):
+    def call(model, messages, **kw):
+        return fake_response("<think>yarım kaldı")
+
+    try:
+        complete(["openrouter/nvidia/nemotron"], MSG, store=store, task_id="t", agent="a", call=call,
+                 env={"OPENROUTER_API_KEY": "k"})
+    except models.NoModelAvailable as exc:
+        assert exc.empty == ["openrouter/nvidia/nemotron"] and "yarım" not in str(exc)
+    else:
+        raise AssertionError("beklenen hata gelmedi")

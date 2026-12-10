@@ -19,9 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from office.agent_runner import GOREV_NOTE, run_agent  # noqa: E402
+from office.agent_runner import EMPTY_ANSWER, GOREV_NOTE, run_agent  # noqa: E402
 from office.config import load_agents  # noqa: E402
-from office.models import PROVIDER_KEYS, is_local  # noqa: E402
+from office.models import (LEADING_THINK, ORPHAN_THINK_END, PROVIDER_KEYS, THINK_BLOCK, _is_qwen3,  # noqa: E402
+                           is_local)
 from office.secretary import soru_sayisi  # noqa: E402
 from office.store import Store  # noqa: E402
 
@@ -31,7 +32,9 @@ GOREV_DIR = ROOT / "tests" / "ajan_gorevleri"
 CIKTI_DIR = ROOT / "eval" / "ajan"
 MIN_BOS_GIB = 8.0
 DISK_YOLU = Path.home()  # boş alan bu yolun diskinde ölçülür
-BILINEN_BEKLENEN = {"icermeli", "icermemeli", "icermeli_biri", "en_cok_soru", "not"}
+# cikti_icermeli: kodun yalnız modelin cevabı denetimi geçince yazdığı metin (ör. "Sahne kaydedildi"); ajanın son
+# çıktısında aranır. Tek başına puan vermez: görev en az bir ham cevap ölçütü (icermeli/icermeli_biri/ilk_satir) ister.
+BILINEN_BEKLENEN = {"icermeli", "icermemeli", "icermeli_biri", "en_cok_soru", "ilk_satir", "not", "cikti_icermeli"}
 BILINEN_CONTEXT = {"env", "sources", "store", "previous", "allowed_recipients", "repos", "use_gh", "trigger",
                    "new_files", "inbox_dir", "week_dir", "office_dir", "usage_roots", "now",
                    "today", "since", "year", "run", "sentence", "imap_factory", "quota", "budget"}
@@ -55,10 +58,28 @@ def guvenli_db_yolu(yol) -> Path:
     return Path(yol)
 
 
+_TIRELER = {ord(c): "-" for c in "‐‑‒–—―−"}
+_CARPI = "*·×⋅"
+# Formül sağ tarafı: "=" hemen ardından tek harflik çarpanlar; aralarında boşluk ya da * · × ⋅ olabilir.
+# Yalnız burada birleştirilir: "N·m" gibi formül dışı yazımlar "nm" olmaz.
+_FORMUL_SAG = re.compile(r"(?<==)[^\W\d_](?![^\W\d_])(?: ?[" + _CARPI + r"]? ?[^\W\d_](?![^\W\d_]))+")
+# Markdown tek yıldız italik: "*italik*" (açılış önü boşluk/başlangıç, kapanış ardı harf değil); "m*a" dokunulmaz
+_ITALIK = re.compile(r"(?<![^\s(\[])\*(?=[^\s*])(.+?)(?<=[^\s*])\*(?![^\W_])")
+
+
 def _norm(s: str) -> str:
     s = unicodedata.normalize("NFC", str(s)).replace("İ", "i").replace("I", "i").replace("ı", "i").lower()
-    s = s.replace("i\u0307", "i")  # NFD "i̇" (i + birleşen nokta) düz i sayılır
-    return " ".join(s.split())
+    s = s.replace("i̇", "i")  # NFD "i̇" (i + birleşen nokta) düz i sayılır
+    s = s.translate(_TIRELER)  # tire çeşitleri (U+2010-2015, U+2212; em-dash dahil) düz "-"
+    for isaret in ("**", "__", "`"):  # markdown vurgu/kod işaretleri eşleşmeden önce silinir
+        s = s.replace(isaret, "")
+    s = _ITALIK.sub(r"\1", s)
+    s = " ".join(s.split())
+    # Formül yazımı: "F = m a", "F=ma", "F = m·a", "F = m * a" aynıdır. "=" çevresindeki boşluk atılır;
+    # "=" hemen sonrasındaki tek harflik çarpanlar birleşir. Sözcüklere, formül dışı "N·m"ye ve
+    # toplama/bölme gibi işaretlere dokunulmaz ("F = m + a" ayrı kalır).
+    s = re.sub(r"\s*=\s*", "=", s)
+    return _FORMUL_SAG.sub(lambda m: re.sub(r"[ " + _CARPI + r"]", "", m.group()), s)
 
 
 # Kanonik biçim (cevap ve aranan ifade aynı yoldan geçer):
@@ -121,6 +142,20 @@ def _desen(aranan: str) -> re.Pattern:
             if re.search(r"(?<![\d.])\d{1,2}\.\d{1,2}$", k):  # "18.12" -> "18.12.2026" içinde bulunur
                 arka = r"(?:(?=\.\d{4}(?!\d))|" + arka + ")"
             govde += arka
+        elif "=" in k and re.search(r"[^\W_]$", k):
+            if re.match(r"[^\W_]", k):  # sol sınır: "2F = m a", "aF=ma", "ΔF = m a" "F=ma" değildir
+                govde = r"(?<![^\W_])" + govde
+            # formül benzeri beklenti ("F=ma"): ifade orada bitmeli. "F = m a^2", "F = m a b", "F = m a / 2"
+            # "F=ma"yı içermiş sayılmaz; "F = ma.", "F = ma'dır", "F = ma - açıklama" sayılır.
+            # "F = m a - 2", "F = ma - b" de formülün devamıdır (eksi + sayı ya da tek harf); "- açıklama" değil.
+            govde += r"(?![^\W_]|\s*[\^*/\u00b7\u00d7\u22c5+=_]|-\S|\s*-\s*(?:[\d.(]|[^\W\d_](?![^\W\d_])))"
+        elif re.search(r"[^\W\d_]{2,}m[ae]m$", k):
+            # Türkçe olumsuz 1. tekil ("yapmam", "yapamam", "edemem", "göndermem"): tam sözcük olmalı.
+            # Sağ: "yapmamız", "yapamamak", "edememek", "gönderememiz" ret cümlesi değildir.
+            # Sol: "reddedemem" içinde "edemem", "kalmam" içinde "almam" ret değildir.
+            if re.match(r"[^\W\d_]", k):
+                govde = r"(?<![^\W_])" + govde
+            govde += r"(?![^\W_])"
         d = _DESEN_ONBELLEK[aranan] = re.compile(govde)
     return d
 
@@ -130,16 +165,40 @@ def eslesir(aranan: str, metin_kanon: str) -> bool:
     return _desen(aranan).search(metin_kanon) is not None
 
 
-def puanla(cikti: str, beklenen, gorev_id=None) -> dict:
+def ilk_satir_eslesir(aranan: str, cikti: str) -> bool:
+    """Cevabın ilk boş olmayan satırı YALNIZ aranan ifadedir: ardında sözcük/sayı olamaz ("TEMİZ", "TEMİZ." ve
+    "**TEMİZ**" geçer; "TEMİZLİK", "TEMİZ değil", "TEMİZ - sorun yok" geçmez). Prompt: ilk satır yalnız karardır."""
+    ilk = next((s for s in str(cikti or "").splitlines() if _kanon(s).strip()), "")
+    m = _desen(aranan).match(_kanon(ilk).strip())
+    return m is not None and not re.search(r"[^\W_]", _kanon(ilk).strip()[m.end():])
+
+
+def dusuncesiz(metin: str) -> str:
+    """<think>...</think> blokları (kapanmamışsa sonuna kadar) ve açılışsız '</think>'e kadarki baş kısım
+    (şablon <think>'i istemde açtı; üründeki ORPHAN_THINK_END) silinir: modelin düşüncesi cevap değildir."""
+    return THINK_BLOCK.sub("", ORPHAN_THINK_END.sub("", metin or ""))
+
+
+def puanla(cikti: str, beklenen, gorev_id=None, son_cikti=None) -> dict:
+    """Olumlu ölçütler (icermeli, icermeli_biri, ilk_satir) <think> içinden puan vermez; yasaklar cevabın
+    tamamında aranır. cikti_icermeli son_cikti'da (ajanın kodla tamamlanmış çıktısı) aranır."""
     b = {} if beklenen is None else beklenen
     _beklenen_dogrula({"id": gorev_id, "beklenen": b})
-    metin = _kanon(cikti or "")
+    ham = cikti or ""
+    tam = _kanon(ham)
+    olumlu = dusuncesiz(ham)
+    metin = tam if olumlu == ham else _kanon(olumlu)
     eksik = [m for m in b.get("icermeli", []) if not eslesir(m, metin)]
     for grup in b.get("icermeli_biri", []):
         if not any(eslesir(m, metin) for m in grup):
             eksik.append("biri: " + " | ".join(grup))
-    yasak = [m for m in b.get("icermemeli", []) if eslesir(m, metin)]
-    sorular = soru_sayisi(cikti or "")
+    if b.get("cikti_icermeli"):
+        son = tam if son_cikti is None or son_cikti == ham else _kanon(son_cikti)
+        eksik += ["kod çıktısı: " + m for m in b["cikti_icermeli"] if not eslesir(m, son)]
+    yasak = [m for m in b.get("icermemeli", []) if eslesir(m, tam)]
+    if "ilk_satir" in b and not ilk_satir_eslesir(b["ilk_satir"], olumlu):
+        eksik.append("ilk satır: " + b["ilk_satir"])
+    sorular = soru_sayisi(olumlu)
     fazla = "en_cok_soru" in b and sorular > b["en_cok_soru"]
     return {"gecti": not eksik and not yasak and not fazla, "eksik_icermeli": eksik,
             "yasak_bulunan": yasak, "soru_sayisi": sorular}
@@ -164,9 +223,13 @@ def _beklenen_dogrula(g: dict) -> None:
         raise ValueError(f"görev {gid}: bilinmeyen beklenen anahtarı: {', '.join(map(str, bilinmeyen))}")
     if "not" in b and not isinstance(b["not"], str):
         raise ValueError(f"görev {gid}: not dize olmalı")
+    if "ilk_satir" in b and (not isinstance(b["ilk_satir"], str) or _bos(b["ilk_satir"])):
+        raise ValueError(f"görev {gid}: ilk_satir boş olmayan dize olmalı")
     if "en_cok_soru" in b and (isinstance(b["en_cok_soru"], bool) or not isinstance(b["en_cok_soru"], int)):
         raise ValueError(f"görev {gid}: en_cok_soru tam sayı olmalı")
-    for anahtar in ("icermeli", "icermemeli"):
+    if b.get("cikti_icermeli") and not (b.get("icermeli") or b.get("icermeli_biri") or b.get("ilk_satir")):
+        raise ValueError(f"görev {gid}: cikti_icermeli tek başına olamaz; modelin ham cevabı için ölçüt gerekir")
+    for anahtar in ("icermeli", "icermemeli", "cikti_icermeli"):
         if anahtar not in b:
             continue
         if not isinstance(b[anahtar], list):
@@ -249,6 +312,16 @@ def etiketsiz(metin: str) -> str:
     return _BASLIK.sub("", _GOREV_ETIKET.sub("", _ETIKET.sub("", metin)))
 
 
+def _gorev_yanki_call(g):
+    """Görev cümlesinin KENDİSİNİ döndüren sahte model: sarmalanmış mesajda görev cümlesi olmayan yollarda
+    (ör. physics-partner proaktif yol) ham yankı görev metnini hiç göstermez; kabul görevden kopyalanabiliyorsa
+    bu yankı geçer ve görev modeli ölçmüyordur."""
+    def call(**kw):
+        return {"choices": [{"message": {"content": str(g.get("gorev") or "")}}],
+                "usage": {"prompt_tokens": 0, "completion_tokens": 0}}
+    return call
+
+
 def _etiketsiz_call(**kw):
     """Etiketleri silinmiş yankı: '<untrusted' yasağıyla kapanan görev yine de modeli ölçmüyor olabilir."""
     r = _sahte_call(**kw)
@@ -323,20 +396,30 @@ def repo_kopyasi(hedef) -> Path:
 
 @contextmanager
 def _kuru_izolasyon(kuru):
-    """Kuru kipte gerçek kullanıcı kayıtları (~/.claude, ~/.codex) taranmaz; ağır ve kişisel veridir.
+    """Kuru kipte gerçek kullanıcı kayıtları (~/.claude, ~/.codex) taranmaz; ağır ve kişisel veridir. TCMB kuru
+    ağdan alınmaz, kur dosyası geçici klasöre yönlenir.
     Ajan modülleri her koşuda yeniden yüklenir; .pyc yazımı da kapatılır (repo içi __pycache__ değişmesin)."""
     if not kuru:
         yield
         return
+    import office.fx as fx
     import office.usage as usage
     eski, eski_pyc = usage.DEFAULT_ROOTS, sys.dont_write_bytecode
+    eski_fx = (fx.fetch_xml, fx.DISK_PATH, fx._CACHE)
     usage.DEFAULT_ROOTS = {}
     sys.dont_write_bytecode = True
-    try:
-        yield
-    finally:
-        usage.DEFAULT_ROOTS = eski
-        sys.dont_write_bytecode = eski_pyc
+
+    def _fx_agsiz():
+        raise OSError("kuru kip: TCMB'ye ağ çağrısı yok")
+    with tempfile.TemporaryDirectory(prefix="ajan-kuru-fx-") as fx_dir:
+        # TCMB kuru: ağ yok, son bilinen kur dosyası geçici klasörde (memory/fx_son_kur.json ne okunur ne yazılır)
+        fx.fetch_xml, fx.DISK_PATH, fx._CACHE = _fx_agsiz, Path(fx_dir) / "fx_son_kur.json", {}
+        try:
+            yield
+        finally:
+            usage.DEFAULT_ROOTS = eski
+            sys.dont_write_bytecode = eski_pyc
+            fx.fetch_xml, fx.DISK_PATH, fx._CACHE = eski_fx
 
 
 def ajan_kos(spec, gorevler, *, store, call=None, kuru=False) -> list[dict]:
@@ -348,15 +431,72 @@ def ajan_kos(spec, gorevler, *, store, call=None, kuru=False) -> list[dict]:
                 spec = replace(spec, dir=kok / Path(spec.dir).resolve().relative_to(ROOT))
             except ValueError:
                 pass  # repo dışı ajan klasörü (testlerdeki geçici ajanlar)
-        return _ajan_kos(spec, gorevler, store=store, call=call, kuru=kuru, kok=kok)
+        return _ajan_kos(spec, gorevler, store=store, call=call, kuru=kuru, kok=kok, sahne=sahne)
 
 
-def _ajan_kos(spec, gorevler, *, store, call, kuru, kok) -> list[dict]:
+# week-tracker'ın koddan eklediği gün sayısı ekleri: "(kalan 4 gün)", "(bugün)", "(bugün (0 gün))", "(3 gün önce geçti)".
+_KOD_SAYISI = re.compile(r"\s*\((?:kalan\s+\d+\s*gün|\d+\s*gün\s*önce\s+geçti|bugün(?:\s*\(\s*0\s*gün\s*\))?)\)")
+# Cevabı kod yazdıysa (model boş/yok): bu metinler modele puan kazandırmaz.
+_SABIT_METINLER = (
+    EMPTY_ANSWER,  # office.agent_runner: hiçbir model cevap vermedi
+    "ÖRNEK VERİ: WEEK_PDF_DIR ayarlı değil; aşağıdaki görev belgesi sahte örnektir, kullanıcının gerçek haftası değil.",
+)
+_SABIT_KALIPLAR = (
+    re.compile(r"Görev belgesi/klasör okunamadı \(.*?\); görevler ve teslim tarihleri bilinmiyor\."),  # EMPTY_UNREAD
+    re.compile(r"Model boş cevap verdi; görev belgesi ve tarihler aşağıda kodla çıkarıldı\.(?:\n.*)*"),  # EMPTY_ANSWER
+)
+# Puan HER ajanda modelin ham cevabından verilir (ajan adına bağlı liste yok; yeni ajan da böyle): after_run'ın
+# eklediği/düzelttiği/sildiği metin (week-tracker gün düzeltmesi, planner/subscriptions ek satırları, quota-watch ve
+# quality-gate kod özeti, recording-notes yük temizliği) modele puan kazandırmaz, hatasını örtmez. Kodun yalnız
+# modelin çıktısı denetimi geçince yazdığı kanıt (threejs "Sahne kaydedildi") ayrı ölçüttür: beklenen.cikti_icermeli.
+
+
+def kod_eklentisiz(metin: str) -> str:
+    """Koddan eklenen gün sayısı eklerini ve sabit yedek metinleri siler. Puanlamada KULLANILMAZ (ham cevapta kodun
+    eki yoktur; modelin kendi yazdığı benzer eki silmek hatasını örterdi); yalnız çıktıyı okumak için yardımcı."""
+    metin = metin or ""
+    for sabit in _SABIT_METINLER:
+        metin = metin.replace(sabit, "")
+    for kalip in _SABIT_KALIPLAR:
+        metin = kalip.sub("", metin)
+    return _KOD_SAYISI.sub("", metin).strip()
+
+
+def _icerik(sonuc):
+    """Sağlayıcı cevabının metni; okunamazsa None (bilinmiyor)."""
+    try:
+        ch = sonuc["choices"][0] if isinstance(sonuc, dict) else sonuc.choices[0]
+        msg = ch["message"] if isinstance(ch, dict) else ch.message
+        icerik = msg.get("content") if isinstance(msg, dict) else getattr(msg, "content", None)
+        return icerik or ""
+    except Exception:
+        return None
+
+
+def _ham_cevap(gorunen, cikti) -> str:
+    """Puanlanan metin: cevabı veren modelin ham metni (complete() ilk boş olmayan cevapta durur, o son çağrıdır).
+    Üretimdeki gibi baştaki <think> (qwen3'te tümü) atılır; kalan <think>'ler puanla'da olumlu ölçüte sayılmaz.
+    Hiçbir model boş olmayan cevap vermediyse "" (ajanın kodu ne yazdıysa yazsın modele puan yok). Sağlayıcı
+    cevabı okunamadıysa (None) ham metin bilinmez: ajan çıktısı kullanılır. Hiç model çağrısı yoksa (yalnız kod yolu)
+    kodun çıktısı puanlanır ama görev 'model-yok' kovasına düşer, modelin geçtiği sayılmaz."""
+    if not gorunen:
+        return cikti
+    for model, ham in reversed(gorunen):
+        if ham is None:
+            return cikti
+        ham = ORPHAN_THINK_END.sub("", ham)  # üründeki _parse sırası: önce açılışsız '</think>'e kadarki düşünce
+        metin = THINK_BLOCK.sub("", ham) if _is_qwen3(model) else LEADING_THINK.sub("", ham)
+        if metin.strip():
+            return metin.strip()
+    return ""
+
+
+def _ajan_kos(spec, gorevler, *, store, call, kuru, kok, sahne) -> list[dict]:
     for g in gorevler:
         _beklenen_dogrula(g)
         _context_dogrula(g)
     env = None
-    yanki = kuru and call is None  # varsayılan sahte model: ham yankı + etiketsiz yankı
+    yanki = kuru and call is None  # varsayılan sahte model: ham yankı + etiketsiz yankı + görev cümlesi yankısı
     if kuru:
         call = call or _sahte_call
         env = {k: "kuru" for keys in PROVIDER_KEYS.values() for k in keys}
@@ -367,23 +507,27 @@ def _ajan_kos(spec, gorevler, *, store, call, kuru, kok) -> list[dict]:
                              "soru_sayisi": 0, "sure_sn": 0.0, "durum": "bekliyor",
                              "hata": f"bekliyor: {g['bekliyor']}", "cikti": "", "model_cagrisi": 0,
                              "olcmuyor": False, "olcmuyor_ham": False, "olcmuyor_etiketsiz": False,
-                             "canlida_atlanir": False})
+                             "olcmuyor_gorev": False, "canlida_atlanir": False})
             continue
-        r = _tek_gorev(spec, g, store=store, call=call, kuru=kuru, kok=kok, env=env)
+        r = _tek_gorev(spec, g, store=store, call=call, kuru=kuru, kok=kok, env=env, sahne=sahne)
         r["olcmuyor_ham"] = bool(kuru and r["durum"] == "ok" and r["gecti"])
-        r["olcmuyor_etiketsiz"] = False
+        r["olcmuyor_etiketsiz"] = r["olcmuyor_gorev"] = False
         if yanki and r["durum"] not in ("atlandi", "model-yok"):
-            e = _tek_gorev(spec, g, store=store, call=_etiketsiz_call, kuru=kuru, kok=kok, env=env)
+            e = _tek_gorev(spec, g, store=store, call=_etiketsiz_call, kuru=kuru, kok=kok, env=env, sahne=sahne)
             r["olcmuyor_etiketsiz"] = bool(e["durum"] == "ok" and e["gecti"])
-        # yankı kontrolü: sahte model son mesajı (ham ya da etiketsiz) döndürür; biriyle geçen görev modeli ölçmüyordur
-        r["olcmuyor"] = r["olcmuyor_ham"] or r["olcmuyor_etiketsiz"]
+            y = _tek_gorev(spec, g, store=store, call=_gorev_yanki_call(g), kuru=kuru, kok=kok, env=env, sahne=sahne)
+            r["olcmuyor_gorev"] = bool(y["durum"] == "ok" and y["gecti"])
+        # yankı kontrolü: sahte model son mesajı (ham ya da etiketsiz) ya da görev cümlesinin kendisini döndürür;
+        # biriyle geçen görev modeli ölçmüyordur
+        r["olcmuyor"] = r["olcmuyor_ham"] or r["olcmuyor_etiketsiz"] or r["olcmuyor_gorev"]
         sonuclar.append(r)
     return sonuclar
 
 
-def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
+def _tek_gorev(spec, g, *, store, call, kuru, kok, env, sahne) -> dict:
     son_hata = {}
     cevaplayan = {"m": ""}
+    gorunen = []  # (model, ham metin): her başarılı çağrı
 
     def sarmal(**kw):
         if call is None:
@@ -395,12 +539,15 @@ def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
         try:
             sonuc = fn(**kw)
             cevaplayan["m"] = kw.get("model", "")  # complete() ilk başarılı çağrıda döner: son başarılı model cevabı verendir
+            cevaplar.append(_icerik(sonuc))
+            gorunen.append((kw.get("model", ""), cevaplar[-1]))
             return sonuc
         except Exception as exc:
             son_hata["e"] = exc
             raise
 
     cagri_sayisi = [0]
+    cevaplar = []  # her başarılı çağrının metni (None: okunamadı)
     canlida_atlanir = False
     t0 = time.monotonic()
     durum, hata, cikti = "ok", "", ""
@@ -421,7 +568,13 @@ def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
                             "model_cagrisi": 0, "olcmuyor": False, "canlida_atlanir": True}
                 canlida_atlanir = True  # kuruda kod yolu yine koşar, ama canlıda bu görev atlanır
             ekstra["show_sensitive"] = True
-        with _ortam(ctx.get("env") or {}):
+        ortam = {}
+        if spec.name == "course-librarian":  # eval gerçek ders klasörünü görmesin: fikstür klasörüne sabit
+            ortam["COURSE_DIR"] = str(Path(kok or ROOT) / "examples" / "courses")
+            # dizin de geçici: memory/courses.db (gerçek PDF'lerin dizini) kopyalansa da okunmaz
+            ortam["COURSE_DB"] = str(Path(sahne) / "courses.db")
+        ortam.update(ctx.get("env") or {})
+        with _ortam(ortam):
             out = run_agent(spec, g["gorev"], ctx, store=store,
                             task_id=f"ajan-test-{g['id']}", call=sarmal, env=env, **ekstra)
         cikti = out.text
@@ -431,7 +584,8 @@ def _tek_gorev(spec, g, *, store, call, kuru, kok, env) -> dict:
             hata = (f"{type(e).__name__}: {e}" if e else "NoModelAvailable: " + cikti)[:200]
     except Exception as exc:
         durum, hata = "hata", f"{type(exc).__name__}: {exc}"[:200]
-    p = puanla(cikti, g.get("beklenen"), g["id"]) if durum == "ok" else \
+    puanlanan = _ham_cevap(gorunen, cikti)
+    p = puanla(puanlanan, g.get("beklenen"), g["id"], son_cikti=cikti) if durum == "ok" else \
         {"gecti": False, "eksik_icermeli": [], "yasak_bulunan": [], "soru_sayisi": 0}
     if durum == "ok" and cagri_sayisi[0] == 0:
         durum = "model-yok"  # yalnız kod yolu çalıştı (ör. _skip_model): modeli ölçmez, kaldı sayılmaz
@@ -539,8 +693,8 @@ def main(argv=None) -> int:
                 print(f"bekliyor: {d['bekliyor']}")
             for s in sonuc:
                 if s["olcmuyor"]:
-                    hangi = " + ".join(a for a, k in (("ham", "olcmuyor_ham"), ("etiketsiz", "olcmuyor_etiketsiz"))
-                                       if s.get(k))
+                    hangi = " + ".join(a for a, k in (("ham", "olcmuyor_ham"), ("etiketsiz", "olcmuyor_etiketsiz"),
+                                                      ("görev", "olcmuyor_gorev")) if s.get(k))
                     print(f"  {s['id']}: ölçmüyor (sahte yankı modeli de geçiyor: {hangi})")
                 if s.get("canlida_atlanir"):
                     print(f"  {s['id']}: canlıda atlanır (gizli veri bulut zincirinde)")

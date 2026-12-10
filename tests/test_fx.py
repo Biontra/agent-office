@@ -69,7 +69,7 @@ def test_ajan_araci_ve_kaynak():
     spec = load_agents(ROOT / "agents")["subscriptions"]
     assert "fx.usd_try" in spec.tools
     prompt = (spec.dir / "prompt.md").read_text()
-    assert "9.00 USD" in prompt and "TCMB" in prompt
+    assert "12.50 USD" in prompt and "TCMB" in prompt
     mod = load_tools(spec)
     fx._CACHE.clear()
     src = mod.gather("abonelikler", {"fx_fetch": lambda: XML, "today": __import__("datetime").date(2026, 12, 9),

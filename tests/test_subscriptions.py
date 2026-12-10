@@ -135,3 +135,106 @@ def test_after_run_puts_the_week_line_on_top_when_model_skipped_it(mod):
     assert out.text.startswith(week + "\n\n") and out.errors == []
     mod.after_run(out, {"bu_hafta": week}, {})
     assert out.text.count(week) == 1
+
+
+def test_after_run_fills_in_list_when_answer_ends_at_the_header(mod):
+    # 9 Ara canli: cevap yalniz basliga indi (187 karakter); model tekrar cagrilmaz, kaynaktan deterministik ozet
+    from office.agent_runner import AgentOutput
+    week = "Bu hafta (07.12-13.12) yenilenecek: Gemini 9.99 USD 09.12.2026"
+    src = {"bu_hafta": week,
+           "abonelikler": "Claude | 20.00 USD | son 05.12.2026 | sonraki 05.01.2027\nGemini | 9.99 USD | son 09.11.2026 | sonraki 09.12.2026",
+           "yaklasan": "Gemini | 9.99 USD | sonraki 09.12.2026",
+           "aylik_toplam": "29.99 USD", "kur": "9.99 USD ≈ 430.00 TL, TCMB 07.12.2026 satış kuru 43.0"}
+    out = AgentOutput(agent="subscriptions", text=week + "\n\n")
+    mod.after_run(out, src, {})
+    for need in ("Claude", "20.00 USD", "05.01.2027", "Gemini", "yakında", "29.99 USD", "430.00 TL"):
+        assert need in out.text, need
+    assert out.text.count(week) == 1
+    full = out.text
+    mod.after_run(out, src, {})  # tam cevaba ikinci kez eklenmez
+    assert out.text == full
+
+
+def test_after_run_leaves_a_complete_answer_alone(mod):
+    from office.agent_runner import AgentOutput
+    src = {"abonelikler": "Claude | 20.00 USD | son 05.12.2026 | sonraki 05.01.2027", "aylik_toplam": "20.00 USD"}
+    out = AgentOutput(agent="subscriptions", text="Claude 20.00 USD, sonraki 05.01.2027. Toplam 20.00 USD.")
+    mod.after_run(out, src, {})
+    assert out.text == "Claude 20.00 USD, sonraki 05.01.2027. Toplam 20.00 USD."
+
+
+_TABLO = {"abonelikler": "Claude | 20.00 USD | son 05.12.2026 | sonraki 05.01.2027\n"
+                         "Higgsfield | 29.00 USD | son 01.12.2026 | sonraki 01.01.2027\n"
+                         "Gemini | 9.99 USD | son 09.11.2026 | sonraki 09.12.2026",
+          "yaklasan": "Gemini | 9.99 USD | sonraki 09.12.2026",
+          "aylik_toplam": "58.99 USD", "kur": "9.99 USD ≈ 430.00 TL, TCMB 07.12.2026 satış kuru 43.0"}
+
+
+def test_yedek_ozet_tek_satici_sorusunda_yalniz_onu_ekler(mod):
+    from office.agent_runner import AgentOutput
+    out = AgentOutput(agent="subscriptions", text="Higgsfield aboneliğin hakkında:")
+    mod.after_run(out, dict(_TABLO), {"task": "Higgsfield ne zaman yenileniyor?"})
+    assert "29.00 USD" in out.text and "01.01.2027" in out.text
+    for yok in ("Claude", "Gemini", "58.99", "430.00 TL", "toplam"):
+        assert yok not in out.text, yok
+    assert any("yedek" in e for e in out.errors), out.errors
+
+
+def test_yedek_ozet_sorulan_satici_cevapta_varsa_eklenmez(mod):
+    from office.agent_runner import AgentOutput
+    out = AgentOutput(agent="subscriptions", text="Higgsfield 29.00 USD, sonraki 01.01.2027.")
+    mod.after_run(out, dict(_TABLO), {"task": "Higgsfield ne zaman yenileniyor?"})
+    assert out.text == "Higgsfield 29.00 USD, sonraki 01.01.2027." and out.errors == []
+
+
+def test_yedek_ozet_genel_soruda_tum_tablo_ve_hata_kaydi(mod):
+    from office.agent_runner import AgentOutput
+    out = AgentOutput(agent="subscriptions", text="Aboneliklerin:")
+    mod.after_run(out, dict(_TABLO), {"task": "Aboneliklerim neler?"})
+    for need in ("Claude", "Higgsfield", "Gemini", "58.99 USD"):
+        assert need in out.text, need
+    assert any("yedek" in e for e in out.errors), out.errors
+
+
+# --- madde 8: satıcı adı harf duyarsız eşleşir --------------------------------------------------------
+@pytest.mark.parametrize("cevap", ["claude 20.00 USD, sonraki 05.01.2027. Toplam 20.00 USD.",
+                                   "CLAUDE: 20.00 USD, sonraki 05.01.2027."])
+def test_kucuk_buyuk_harf_dogru_cevaba_yedek_eklenmez(mod, cevap):
+    from office.agent_runner import AgentOutput
+    src = {"abonelikler": "Claude | 20.00 USD | son 05.12.2026 | sonraki 05.01.2027", "aylik_toplam": "20.00 USD"}
+    out = AgentOutput(agent="subscriptions", text=cevap)
+    mod.after_run(out, src, {})
+    assert out.text == cevap and not any("yedek" in e for e in out.errors)
+
+
+def test_turkce_i_harfi_duyarsiz(mod):
+    assert mod._covered("Github | 4.00 USD | son 01.12.2026 | sonraki 01.01.2027", "GİTHUB 4.00 USD")
+    assert mod._covered("Github | 4.00 USD | son 01.12.2026 | sonraki 01.01.2027", "gıthub 4.00 USD")
+    assert mod._covered("Higgsfield | 29.00 USD | son 01.12.2026 | sonraki 01.01.2027", "HIGGSFIELD 29.00 USD")
+
+
+# --- tur 6 (Gemini iddiası, yeniden üretildi) --------------------------------------------------------------
+def test_asked_vendors_buyuk_I_ile_bulunur(mod):
+    rows = ["Gemini | 20.00 USD | son 01.12.2026 | sonraki 01.01.2027",
+            "Claude | 20.00 USD | son 17.11.2026 | sonraki 17.12.2026"]
+    assert mod._asked_vendors(rows, "GEMINI ne zaman yenileniyor?") == rows[:1]
+
+
+def test_covered_tutar_ondaliksiz_yazilsa_da_bulunur(mod):
+    row = "Claude | 20.00 USD | son 17.11.2026 | sonraki 17.12.2026"
+    assert mod._covered(row, "Claude 20 USD")
+    assert mod._covered(row, "Claude: 20,00 USD")
+    assert not mod._covered(row, "Claude 200 USD")
+    assert not mod._covered(row, "Claude 2 USD")
+
+
+# --- tur 7 (Gemini iddiası): tarihteki sayı tutar sayılmaz; tutar yalnız para birimi bağlamında --------------
+def test_covered_tarihteki_sayi_tutar_sayilmaz(mod):
+    row = "Claude | 20.00 USD | son 05.12.2026 | sonraki 05.01.2027"
+    assert not mod._covered(row, "Claude, bugün 20 Aralık.")
+    assert not mod._covered(row, "Claude 20.12'de bakıldı.")
+    assert not mod._covered(row, "Claude için 20 gün kaldı.")
+    assert mod._covered(row, "Claude 20 USD")
+    assert mod._covered(row, "Claude: $20")
+    assert mod._covered(row, "Claude aylık 20.00 dolar")
+    assert mod._covered(row, "Claude, sonraki 05.01.2027")

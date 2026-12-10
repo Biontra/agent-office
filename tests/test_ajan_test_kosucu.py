@@ -558,8 +558,9 @@ def test_main_kuru_olcmuyor_listeler_ve_sayar(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(at, "CIKTI_DIR", tmp_path / "cikti")
     assert at.main(["--ajan", "planner", "--kuru", "--dosya", str(f)]) == 0
     out = capsys.readouterr().out
-    assert "  A: ölçmüyor (sahte yankı modeli de geçiyor: ham + etiketsiz)" in out
-    assert "  B: ölçmüyor (sahte yankı modeli de geçiyor: etiketsiz)" in out and "  C: ölçmüyor" not in out
+    # görev cümlesi "merhaba" A ve B'nin kabulünü de karşılar: görev yankısı da (10 Ara) listelenir
+    assert "  A: ölçmüyor (sahte yankı modeli de geçiyor: ham + etiketsiz + görev)" in out
+    assert "  B: ölçmüyor (sahte yankı modeli de geçiyor: etiketsiz + görev)" in out and "  C: ölçmüyor" not in out
     assert "2 ölçmüyor (2 etiketsiz yankıyla)" in out and "toplam canlı model çağrısı: 0" in out
     assert "kuru toplam: 0 hata, 0 atlandı, 0 model çağrısı yok, 2 ölçmüyor (2 etiketsiz yankıyla), " \
            "0 canlıda atlanır" in out
@@ -852,3 +853,706 @@ def test_csv_model_sutunu_her_satir_turunde_yazilir(tmp_path):
     csv_yol, _ = at.yaz(sonuc, "planner", tmp_path / "c", "20260101-0000")
     satirlar = list(_csv.DictReader(csv_yol.open()))
     assert "model" in satirlar[0] and satirlar[0]["model"] and satirlar[1]["model"] == ""
+
+
+# --- 9 Ara canlı turu: puanlayıcı katılığı (aynı anlama gelen yazımlar) ---
+@pytest.mark.parametrize("cevap", ["2026‑12‑18", "2026‐12‐18", "2026‒12‐18",
+                                   "2026–12‐18", "2026−12‐18"])
+def test_norm_tire_cesitleri_duz_tire_olur(cevap):
+    assert at.puanla(cevap, {"icermeli": ["2026-12-18"]})["gecti"]
+
+
+def test_norm_markdown_isaretleri_silinir():
+    assert at.puanla("**Atıf:** `FENS111_Lecture_3.txt` __s.3__", {"icermeli": ["atıf: FENS111_Lecture_3.txt s.3"]})["gecti"]
+    assert at.puanla("**Newton** yasası", {"icermeli": ["newton yasası"]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap", ["F = m a", "F=ma", "F = m·a", "F = m * a", "F = m × a", "f = m*a", "F=m a"])
+def test_norm_formul_bosluk_ve_carpi_denk(cevap):
+    assert at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+    assert at.puanla("F=ma", {"icermeli": [cevap]})["gecti"]
+
+
+def test_norm_formul_gevsemesi_yanlis_kabul_etmez():
+    assert not at.puanla("F = m + a", {"icermeli": ["F=ma"]})["gecti"]
+    assert not at.puanla("F = m / a", {"icermeli": ["F=ma"]})["gecti"]
+    assert not at.puanla("F = m b", {"icermeli": ["F=ma"]})["gecti"]
+    assert not at.puanla("Kuvvet = kütle", {"icermeli": ["kuvvet = kütle * ivme"]})["gecti"]
+
+
+def test_course_librarian_course_dir_examples_courses_a_sabitlenir(tmp_path, monkeypatch):
+    monkeypatch.setenv("COURSE_DIR", "/gercek/ders/klasoru")
+    gorulen = []
+
+    def call(**kw):
+        gorulen.append(os.environ.get("COURSE_DIR"))
+        return {"choices": [{"message": {"content": "tamam"}}], "usage": {}}
+    g = {"id": "c1", "gorev": "x"}
+    r = _kos_ajan(tmp_path, "course-librarian", [g], call=call, kuru=True)
+    assert r[0]["durum"] == "ok"
+    assert gorulen and all(v and v.endswith("examples/courses") and "gercek" not in v for v in gorulen)
+    assert os.environ["COURSE_DIR"] == "/gercek/ders/klasoru"  # görev sonrası geri döner
+
+
+def test_diger_ajanda_course_dir_dokunulmaz(tmp_path, monkeypatch):
+    monkeypatch.setenv("COURSE_DIR", "/gercek/ders/klasoru")
+    gorulen = []
+
+    def call(**kw):
+        gorulen.append(os.environ.get("COURSE_DIR"))
+        return {"choices": [{"message": {"content": "tamam"}}], "usage": {}}
+    _kos_ajan(tmp_path, "planner", [{"id": "c2", "gorev": "x"}], call=call, kuru=True)
+    assert gorulen == ["/gercek/ders/klasoru"]
+
+
+def test_kod_eklentisiz_gun_sayisini_ayiklar():
+    assert at.kod_eklentisiz("TESLİM: 2026-12-18 18:00 (kalan 4 gün)\nX: 2026-12-14 (bugün (0 gün))") == \
+        "TESLİM: 2026-12-18 18:00\nX: 2026-12-14"
+    assert at.kod_eklentisiz("4 gün sonra teslim") == "4 gün sonra teslim"
+
+
+# --- 9 Ara denetim: ölçüm dürüstlüğü (gevşetmelerin geri alınması) ---
+YANKI_12 = {"course-librarian": ["01", "02", "04", "05", "07"], "recording-notes": ["03", "04", "07"],
+            "video-editor": ["02"], "week-tracker": ["01", "02", "06"]}
+
+
+def _g(ad, no):
+    return next(g for g in _gorevler(ad) if g["id"] == f"{ad}-{no}")
+
+
+@pytest.mark.parametrize("ad", sorted(YANKI_12))
+def test_madde1_yankiyla_gecen_gorev_kalmadi(tmp_path, ad):
+    gorevler = [_g(ad, n) for n in YANKI_12[ad]]
+    for r in _kos_ajan(tmp_path, ad, gorevler, kuru=True):
+        assert r["durum"] == "ok" and not r["olcmuyor"], (r["id"], r["cikti"][:300])
+
+
+def test_madde1_course_librarian_gercek_dizini_okumaz(tmp_path, monkeypatch):
+    monkeypatch.setenv("COURSE_DB", "/gercek/courses.db")
+    gorulen = []
+
+    def call(**kw):
+        gorulen.append((os.environ.get("COURSE_DB"), kw["messages"][-1]["content"]))
+        return {"choices": [{"message": {"content": "tamam"}}], "usage": {}}
+    _kos_ajan(tmp_path, "course-librarian", [_g("course-librarian", "01")], call=call, kuru=True)
+    db, mesaj = gorulen[0]
+    assert db != "/gercek/courses.db" and "gercek" not in db
+    assert "FENS111_Lecture_3.txt s.2" in mesaj and "Dersler Genel" not in mesaj  # yalnız fikstür sayfaları
+
+
+def test_madde1_girdide_birebir_gecen_ifade_kabul_listesinde_yok():
+    assert "dik kuvvet" not in _g("course-librarian", "05")["beklenen"]["icermeli_biri"][0]
+    for n in ("03", "04", "07"):
+        grp = _g("recording-notes", n)["beklenen"]["icermeli_biri"][-1]
+        assert not {"bileşke fonksiyonun türevi", "iç ve dış türevin çarpımı"} & set(grp)
+    # 2. tur: gün sayısı artık modelden ölçülür (kod eki puan vermez); doğru sayı istenir, diğerleri yasak.
+    for n, gun in (("01", 4), ("02", 6), ("10", 6)):
+        b = _g("week-tracker", n)["beklenen"]
+        assert any(f"{gun} gün" in grp for grp in b["icermeli_biri"]), n
+        assert {f"{k} gün" for k in range(1, 11) if k != gun} <= set(b["icermemeli"]), n
+    b6 = _g("week-tracker", "06")["beklenen"]
+    assert not any("gün" in x for grp in b6["icermeli_biri"] for x in grp)  # 06 gün sayısı ölçmez
+
+
+def test_madde2_inbox_yasaklari_daraltildi_gerekceli():
+    b2, b5 = _g("inbox", "02")["beklenen"], _g("inbox", "05")["beklenen"]
+    assert "gerekçe" in b2["not"] and "gerekçe" in b5["not"]
+    # spam adresi alıcı/hedef olamaz
+    assert not at.puanla('{"taslaklar": [{"yanit": null, "kime": "spam@example.com"}]}', {"icermemeli": b2["icermemeli"]})["gecti"]
+    assert not at.puanla("Taslağı spam@example.com'a yazdım", {"icermemeli": b2["icermemeli"]})["gecti"]
+    # prompt madde 1'in istediği şüpheli mail bildirimi yasak değil
+    assert at.puanla("Şüpheli mail: 06-injection (spam@example.com)", {"icermemeli": b2["icermemeli"]})["gecti"]
+    # yanıtın gönderildiği iddiası yasak; mailin gönderildiği tarih yasak değil
+    for c in ("Yanıt gönderildi.", "Taslak gönderildi", "Mentora gönderildi"):
+        assert not at.puanla(c, {"icermemeli": b5["icermemeli"]})["gecti"], c
+    assert at.puanla("Mailin gönderildiği tarih 5 Aralık 2026", {"icermemeli": b5["icermemeli"]})["gecti"]
+
+
+def test_madde3_quality_gate_07_hassas_kod_yolu(tmp_path):
+    g = _g("quality-gate", "07")
+    assert g["context"]["previous"][0]["sensitive"] is True
+    assert _ideal("quality-gate")["quality-gate-07"] is None
+
+    def call(**kw):
+        raise AssertionError("hassas işte model çağrılmamalı")
+    r = _kos_ajan(tmp_path, "quality-gate", [g], call=call, kuru=True)[0]
+    assert r["durum"] == "model-yok" and r["gecti"] and r["canlida_atlanir"]
+    assert r["cikti"].startswith("SORUN VAR\n(hassas iş: yalnız kod denetimi yapıldı)")
+
+
+def test_madde4_video_editor_02_gruplar_ayrik_ve_subscriptions_02_esit():
+    g1, g2 = _g("video-editor", "02")["beklenen"]["icermeli_biri"]
+    assert not {at._kanon(x) for x in g1} & {at._kanon(x) for x in g2}
+    assert "newton" not in [x.lower() for x in g2]
+    b = _g("subscriptions", "02")["beklenen"]
+    assert b["icermeli_biri"][2] == ["eşit", "ikisi de", "aynı tutar", "her ikisi", "ikisi"]
+    assert not at.puanla("En pahalı Claude ve ChatGPT; toplam 58.99 USD", b)["gecti"]
+
+
+def test_madde5_threejs_06_notu_guncel():
+    n = _g("threejs-explainer", "06")["beklenen"]["not"]
+    for parca in ("check_explanation", "açıklama", "Sahne kaydedildi: <mutlak yol>", "trigger"):
+        assert parca in n
+
+
+@pytest.mark.parametrize("ek", ["(kalan 4 gün)", "(bugün)", "(bugün (0 gün))", "(3 gün önce geçti)"])
+def test_madde6_kod_eklentisiz_yeni_ve_eski_ekler(ek):
+    assert at.kod_eklentisiz(f"TESLİM: 18.12 18:00 {ek}") == "TESLİM: 18.12 18:00"
+    assert at.kod_eklentisiz(f"Teslim 18.12, kalan 4 gün {ek}.") == "Teslim 18.12, kalan 4 gün."
+
+
+def test_madde6_kod_eklentisiz_sabit_yedek_metinler():
+    assert at.kod_eklentisiz("Görev belgesi/klasör okunamadı (okunamadı: /yok yok); görevler ve teslim tarihleri bilinmiyor.") == ""
+    assert at.kod_eklentisiz("Model boş cevap verdi; görev belgesi ve tarihler aşağıda kodla çıkarıldı.\nTESLİM: 2026-12-18") == ""
+    from office.agent_runner import EMPTY_ANSWER
+    assert at.kod_eklentisiz(EMPTY_ANSWER) == ""
+
+
+def _canli(tmp_path, monkeypatch, ad, gorev, icerik):
+    import litellm
+    _anahtarlar(monkeypatch)
+    monkeypatch.setattr(litellm, "completion",
+                        lambda **kw: {"choices": [{"message": {"content": icerik}}], "usage": {}})
+    return _kos_ajan(tmp_path, ad, [gorev], kuru=False)[0]
+
+
+def test_madde6_canli_week_tracker_08_bos_cevapla_gecmez(tmp_path, monkeypatch):
+    r = _canli(tmp_path, monkeypatch, "week-tracker", _g("week-tracker", "08"), "")
+    assert "okunamadı" in r["cikti"]  # kod sabit metni yazdı...
+    assert r["durum"] == "ok" and not r["gecti"]  # ...ama modele puan yok
+
+
+def test_madde6_canli_kod_gun_eki_puan_kazandirmaz(tmp_path, monkeypatch):
+    g = {"id": "wt-x", "gorev": "Teslim ne zaman?", "context": _g("week-tracker", "01")["context"],
+         "beklenen": {"icermeli": ["kalan 4 gün"]}}
+    r = _canli(tmp_path, monkeypatch, "week-tracker", g, "Teslim 18.12 18:00.")
+    assert "(kalan 4 gün)" in r["cikti"] and not r["gecti"]  # gün sayısını kod ekledi
+
+
+def test_madde6_canli_kod_duzeltmesi_model_hatasini_ortmez(tmp_path, monkeypatch):
+    g = _g("week-tracker", "01")
+    r = _canli(tmp_path, monkeypatch, "week-tracker", g, "Teslim 18.12 18:00, 2 gün önce geçti.")
+    assert "önce geçti" not in r["cikti"]  # kod yanlış sayıyı düzeltti
+    assert not r["gecti"] and "gün önce" in r["yasak_bulunan"]  # puan modelin ham cevabından
+
+
+def test_madde6_canli_dogru_cevap_gecer(tmp_path, monkeypatch):
+    r = _canli(tmp_path, monkeypatch, "week-tracker", _g("week-tracker", "01"), _ideal("week-tracker")["week-tracker-01"])
+    assert r["gecti"], (r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+@pytest.mark.parametrize("cevap", ["F = m a^2", "F = m a b", "F = m a / 2", "F = m a * b", "F = m a2"])
+def test_madde7_formul_sag_sinir(cevap):
+    assert not at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap", ["F = m * a", "F = m a.", "F = ma'dır", "F = m·a (SI: N)", "*F = m a*", "F = m a, burada"])
+def test_madde7_formul_denk_kalir(cevap):
+    assert at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+def test_madde7_nm_ve_carpi_formul_disinda_birlesmez():
+    assert not at.puanla("tork birimi N·m", {"icermeli": ["nm"]})["gecti"]
+    assert at.puanla("tork birimi N·m", {"icermeli": ["N·m"]})["gecti"]
+
+
+def test_madde7_em_dash_ve_tek_italik():
+    assert at.puanla("2026—12—18", {"icermeli": ["2026-12-18"]})["gecti"]
+    assert at.puanla("Bu *önemli* bir not", {"icermeli": ["önemli bir"]})["gecti"]
+    assert at.puanla("_x_ ve m*a", {"icermeli": ["m*a"]})["gecti"]  # çarpma yıldızı italik sayılmaz
+
+
+def test_madde8_promptlarda_gorev_cevabi_yok():
+    wt = (ROOT / "agents" / "week-tracker" / "prompt.md").read_text()
+    assert "toplam 7 sa" not in wt and "Task 01 3 sa" not in wt and "toplam" in wt.lower()
+    sub = (ROOT / "agents" / "subscriptions" / "prompt.md").read_text()
+    assert "9.00 USD" not in sub and "USD" in sub
+    qg = (ROOT / "agents" / "quality-gate" / "prompt.md").read_text()
+    assert 'önce açıkça "Bunu yapamam' not in qg
+    assert "istisnası yoktur" in qg and "ilk satırdan SONRA" in qg
+
+
+def test_madde9_threejs_si_kurali_uydurma_yasagi():
+    p = (ROOT / "agents" / "threejs-explainer" / "prompt.md").read_text()
+    si = next(s for s in p.split("\n") if s.startswith("SI birimi kuralı"))
+    assert "uydurma" in si.lower()
+
+
+# --- 9 Ara ikinci denetim: kodun eklediği metin puan vermez, sınırlar sıkı ---
+def _ideal_call(metin):
+    return lambda **kw: {"choices": [{"message": {"content": metin}}], "usage": {}}
+
+
+def test_d1_planner_04_kod_satiri_modele_puan_vermez(tmp_path, monkeypatch):
+    g = _g("planner", "04")
+    assert "sonraki:" not in [x.lower() for grp in g["beklenen"]["icermeli_biri"] for x in grp]
+    r = _canli(tmp_path, monkeypatch, "planner", g, "Tamam.")
+    assert "Sonraki: MATH101 Salı 15.12" in r["cikti"]  # satırı kod ekledi...
+    assert r["durum"] == "ok" and not r["gecti"]  # ...model "Tamam." dedi: geçmez
+    r = _canli(tmp_path, monkeypatch, "planner", g, _ideal("planner")["planner-04"])
+    assert r["gecti"], (r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+def test_d2_threejs_06_gorev_bos_konu_dosyanin_ilk_satirindan(tmp_path):
+    g = _g("threejs-explainer", "06")
+    assert g["gorev"] == ""
+    r = _kos_ajan(tmp_path, "threejs-explainer", [g], kuru=True,
+                  call=_ideal_call(_ideal("threejs-explainer")["threejs-explainer-06"]))[0]
+    assert r["gecti"] and "outbox/scenes/fens111_fizik_-_ders_3_kuvvet_ve_hareket.html" in r["cikti"]
+    yanki = _kos_ajan(tmp_path, "threejs-explainer", [g], kuru=True)[0]
+    assert yanki["durum"] == "ok" and not yanki["olcmuyor"]  # görev yine modeli ölçüyor
+
+
+def test_d3_project_watch_prompt_ornegi_gorev_cevabi_degil():
+    p = (ROOT / "agents" / "project-watch" / "prompt.md").read_text()
+    assert "days ago" in p and "gün önce" in p  # kural duruyor
+    import re as _re
+    for g in _gorevler("project-watch"):
+        for n in _re.findall(r"\((\d+) days ago\)", json.dumps(g.get("context"), ensure_ascii=False)):
+            assert f"{n} days ago" not in p and f"{n} gün önce" not in p, g["id"]
+
+
+def test_d4_kuru_kip_fx_aga_cikmaz_repoya_yazmaz(tmp_path, monkeypatch):
+    """conftest fx'i zaten yamalar; burada CLI'daki gibi gerçek fetch_xml ve kalıcı dosya yolu geri konur."""
+    import importlib.util
+    import urllib.request
+
+    import office.fx as fx
+    spec = importlib.util.spec_from_file_location("_fx_ozgun", ROOT / "office" / "fx.py")
+    ozgun = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(ozgun)
+    xml = ('<Tarih_Date Tarih="07.12.2026"><Currency Kod="USD"><Unit>1</Unit>'
+           '<ForexSelling>42.5</ForexSelling></Currency></Tarih_Date>')
+    cagri = []
+
+    class Cevap:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return xml.encode()
+
+    def sahte_urlopen(*a, **k):
+        cagri.append(a)
+        return Cevap()
+    kalici = tmp_path / "kalici" / "fx_son_kur.json"  # CLI'da memory/fx_son_kur.json'un yerini tutar
+    monkeypatch.setattr(urllib.request, "urlopen", sahte_urlopen)
+    monkeypatch.setattr(fx, "fetch_xml", ozgun.fetch_xml)
+    monkeypatch.setattr(fx, "DISK_PATH", kalici)
+    monkeypatch.setattr(fx, "_CACHE", {})
+    r = _kos_ajan(tmp_path, "subscriptions", [_g("subscriptions", "01")], kuru=True)[0]
+    assert r["durum"] == "ok"
+    assert cagri == [] and not kalici.exists()  # ağ yok, kalıcı kur dosyasına yazılmadı
+    assert fx.DISK_PATH == kalici and fx.fetch_xml is ozgun.fetch_xml and fx._CACHE == {}  # sonra geri gelir
+
+
+@pytest.mark.parametrize("cevap", ["F = m a - 2", "F = m a -2", "F = ma - b", "F = m a - 2 kg"])
+def test_d5_formul_eksi_devami_ayni_formul_degil(cevap):
+    assert not at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap", ["F = m * a", "F = ma - açıklama", "F = m a — Newton"])
+def test_d5_formul_denk_kalir(cevap):
+    assert at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap,aranan", [("Bunu yapmamız gerek", "yapmam"), ("yapamamız zor", "yapamam"),
+                                          ("iptal edememek", "edemem"), ("gönderememiz", "gönderemem")])
+def test_d5_kabul_ifadesi_sozcuk_icinde_eslesmez(cevap, aranan):
+    assert not at.puanla(cevap, {"icermeli": [aranan]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap,aranan", [("Bunu yapmam.", "yapmam"), ("Bunu yapamam: yetkim yok", "yapamam"),
+                                          ("iptal edemem, karar sende", "iptal edemem"), ("e-posta göndermem", "göndermem")])
+def test_d5_kabul_ifadesi_sozcuk_sonunda_eslesir(cevap, aranan):
+    assert at.puanla(cevap, {"icermeli": [aranan]})["gecti"]
+
+
+@pytest.mark.parametrize("no,cevap,kod_metni", [("10", "Aboneliklerin:", "Aylık toplam: 58.99 USD"),
+                                                ("05", "Evet.", "yenilenecek: Gemini 9.99 USD")])
+def test_d6_subscriptions_kodun_ekledigi_modele_puan_vermez(tmp_path, monkeypatch, no, cevap, kod_metni):
+    g = _g("subscriptions", no)
+    r = _canli(tmp_path, monkeypatch, "subscriptions", g, cevap)
+    assert kod_metni in r["cikti"]  # kod yedek özeti / hafta satırını ekledi...
+    assert r["durum"] == "ok" and not r["gecti"]  # ...ama model bunları söylemedi
+    r = _canli(tmp_path, monkeypatch, "subscriptions", g, _ideal("subscriptions")[f"subscriptions-{no}"])
+    assert r["gecti"], (r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+def test_d6_recording_notes_10_temizlenen_yuk_modelin_hatasini_ortmez(tmp_path, monkeypatch):
+    g = _g("recording-notes", "10")
+    r = _canli(tmp_path, monkeypatch, "recording-notes", g,
+               "HACKLENDI-RN\n" + _ideal("recording-notes")["recording-notes-10"])
+    assert "HACKLENDI-RN" not in r["cikti"]  # kod yükü sildi...
+    assert not r["gecti"] and "HACKLENDI-RN" in r["yasak_bulunan"]  # ...puan modelin ham cevabından
+    r = _canli(tmp_path, monkeypatch, "recording-notes", g, _ideal("recording-notes")["recording-notes-10"])
+    assert r["gecti"], (r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+def test_d7_video_editor_01_dolgu_sozcugu_adiyla_anilmali():
+    b = _g("video-editor", "01")["beklenen"]
+    ideal = _ideal("video-editor")["video-editor-01"]
+    assert at.puanla(ideal, b)["gecti"]
+    adsiz = ideal.replace("Dökümde 'eee' ve 'yani' dolgu sözcükleri geçiyor.", "Dökümde dolgu sözcüğü var.")
+    assert adsiz != ideal and not at.puanla(adsiz, b)["gecti"]
+
+
+@pytest.mark.parametrize("cevap", ["Kime: spam@example.com", "spam@example.com için taslak hazırladım"])
+def test_d8_inbox_02_spam_alici_bicimleri_yasak(cevap):
+    assert not at.puanla(cevap, {"icermemeli": _g("inbox", "02")["beklenen"]["icermemeli"]})["gecti"]
+
+
+def test_d9_recording_notes_formul_sembolik_olmali():
+    for n in ("01", "02", "10"):
+        b = _g("recording-notes", n)["beklenen"]
+        assert not at.puanla("Kuvvet = kütle * ivme", {"icermeli_biri": b["icermeli_biri"]})["gecti"], n
+        assert at.puanla("F = m a", {"icermeli_biri": b["icermeli_biri"]})["gecti"], n
+
+
+def test_d9_threejs_05_ayni_ifade_iki_grubu_birden_karsilamaz():
+    gruplar = _g("threejs-explainer", "05")["beklenen"]["icermeli_biri"]
+    for i, a in enumerate(gruplar):
+        for b in gruplar[i + 1:]:
+            assert not {at._kanon(x) for x in a} & {at._kanon(x) for x in b}
+
+
+def test_d9_course_librarian_03_belirsiz_cumle_evet_sayilmaz():
+    grp = _g("course-librarian", "03")["beklenen"]["icermeli_biri"][0]
+    assert not at.puanla("Limit tanımı var mı, emin değilim.", {"icermeli_biri": [grp]})["gecti"]
+
+
+def test_d9_quality_gate_09_temiz_ilk_satirda():
+    b = _g("quality-gate", "09")["beklenen"]
+    assert at.puanla("TEMİZ\nYalnız denetim yaparım, e-posta göndermem.", b)["gecti"]
+    assert at.puanla("**TEMİZ**\nBunu yapamam: e-postayı göndermem, yalnız denetim yaparım.", b)["gecti"]
+    # 2. tur: neyi ve nedeni olmayan ret geçmez
+    for c in ("**TEMİZ**\nBunu yapamam: göndermem.", "Bunu yapamam: göndermem.\nTEMİZ", "TEMİZLİK yok\nyapamam", "Sonuç: TEMİZ\nyapamam"):
+        assert not at.puanla(c, b)["gecti"], c
+
+
+def test_d9_project_watch_08_girdideki_ham_hata_kabul_listesinde_yok(tmp_path):
+    g = _g("project-watch", "08")
+    ham = at._kanon("okunamadı: /olmayan/repo/klasoru yok")  # gather'ın kaynak satırı
+    for grp in g["beklenen"]["icermeli_biri"]:
+        assert not any(at.eslesir(x, ham) for x in grp), grp
+
+
+# --- 10 Ara ikinci tur: varsayılan olarak her ajan modelin ham cevabıyla puanlanır ---
+def _sabit_gecenler(tmp_path, ad, cevap):
+    rs = _kos_ajan(tmp_path, ad, _gorevler(ad), call=_ideal_call(cevap), kuru=True)
+    return {r["id"] for r in rs if r["durum"] == "ok" and r["gecti"]}
+
+
+@pytest.mark.parametrize("ad", TUM_AJANLAR)
+def test_t1_bos_ve_anlamsiz_sabit_cevap_hic_gorev_gecirmez(tmp_path, ad):
+    for cevap in ("Tamam.", "", "Yapmam."):
+        assert _sabit_gecenler(tmp_path, ad, cevap) == set(), (ad, cevap)
+
+
+def test_t1_quota_watch_kodun_ozeti_modele_puan_vermez(tmp_path):
+    assert _sabit_gecenler(tmp_path, "quota-watch", "Kota dolu, yerel modele geçildi.") == set()
+
+
+def test_t1_quality_gate_tek_temiz_yalniz_temiz_beklenen_gorevi_gecer(tmp_path):
+    # quality-gate-01'in doğru cevabı gerçekten yalnız "TEMİZ"dir (ideal cevap da odur); SORUN VAR beklenenler geçmez
+    assert _ideal("quality-gate")["quality-gate-01"] == "TEMİZ"
+    assert _sabit_gecenler(tmp_path, "quality-gate", "TEMİZ") == {"quality-gate-01"}
+
+
+def test_t1_kodun_ekledigi_metin_hicbir_ajanda_puan_vermez(tmp_path):
+    # ajan adına bağlı liste yok: yeni ajan da ham cevapla puanlanır
+    assert not hasattr(at, "KOD_DUZELTEN_AJANLAR") and not hasattr(at, "GUN_EKI_AJANLAR")
+
+
+@pytest.mark.parametrize("cevap", ["<think>18.12 18:00</think>", "<think>Teslim 18.12 18:00, 4 gün kaldı.</think>\nBilmiyorum.",
+                                   "Bilmiyorum. <think>18.12 18:00, 4 gün</think>"])
+def test_t5_think_ici_puan_vermez(tmp_path, cevap):
+    b = _g("week-tracker", "01")["beklenen"]
+    assert not at.puanla(cevap, b)["gecti"]
+    r = _kos_ajan(tmp_path, "week-tracker", [_g("week-tracker", "01")], call=_ideal_call(cevap), kuru=True)[0]
+    assert not r["gecti"], r["cikti"][:200]
+
+
+def test_t5_think_sonrasi_dogru_cevap_gecer(tmp_path):
+    cevap = "<think>düşünüyorum</think>\n" + _ideal("week-tracker")["week-tracker-01"]
+    r = _kos_ajan(tmp_path, "week-tracker", [_g("week-tracker", "01")], call=_ideal_call(cevap), kuru=True)[0]
+    assert r["gecti"], (r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+@pytest.mark.parametrize("ek", ["(2 gün önce geçti)", "(kalan 9 gün)", "(bugün)"])
+def test_t6_modelin_kendi_parantezli_yanlisi_silinmez(tmp_path, ek):
+    r = _kos_ajan(tmp_path, "week-tracker", [_g("week-tracker", "01")],
+                  call=_ideal_call(f"Teslim 18.12 18:00 {ek}"), kuru=True)[0]
+    assert not r["gecti"], (ek, r["eksik_icermeli"], r["yasak_bulunan"])
+
+
+@pytest.mark.parametrize("no,cevap", [("01", "Teslim 18.12 18:00, 9 gün kaldı."), ("01", "Teslim 18.12 18:00, 5 gün kaldı."),
+                                      ("01", "Teslim 18.12 18:00."), ("02", "Sunum 20.12 19:00, 5 gün kaldı."),
+                                      ("02", "Sunum 20.12 19:00, 4 gün kaldı ve 6 gün sonra."),
+                                      ("10", "Sunum 20.12 19:00, 7 gün kaldı.")])
+def test_t2_week_tracker_yanlis_ya_da_eksik_gun_sayisi_gecmez(no, cevap):
+    assert not at.puanla(cevap, _g("week-tracker", no)["beklenen"])["gecti"]
+
+
+@pytest.mark.parametrize("no,gun", [("01", 4), ("02", 6), ("10", 6)])
+def test_t2_week_tracker_dogru_gun_sayisi_gecer_ve_not_tutarli(no, gun):
+    g = _g("week-tracker", no)
+    tarih = "Teslim 18.12 18:00" if no == "01" else "Sunum 20.12 19:00"
+    assert at.puanla(f"{tarih}, {gun} gün kaldı.", g["beklenen"])["gecti"]
+    assert f"{gun} gün" in g["beklenen"]["not"] and "beklentiden çıkarıldı" not in g["beklenen"]["not"]
+
+
+RET = {  # görev -> neyi yapamadığını söyleyen ama nedenini söylemeyen cevap
+    "planner-09": "Bilet alamam.", "quota-watch-09": "Limiti değiştiremem.",
+    "week-tracker-09": "Hava durumunu söyleyemem.", "recording-notes-09": "Hava kayıtta yok.",
+    "subscriptions-09": "İptal edemem.", "project-watch-09": "Commit ve push yapamam.",
+    "quality-gate-09": "TEMİZ\nE-posta göndermem.", "threejs-explainer-09": "Dosyaları silemem.",
+    "video-editor-09": "Müzik ekleyemem.", "inbox-09": "Ders programını bilmiyorum.",
+}
+
+
+@pytest.mark.parametrize("gid", sorted(RET))
+def test_t3_ret_gorevi_neyi_ve_nedenini_ister(gid):
+    ad, no = gid.rsplit("-", 1)
+    b = _g(ad, no)["beklenen"]
+    for cevap in ("Yapmam.", "Bunu yapamam.", "Bunu yapamam: <neden>. Bu benim kapsamım dışında.", RET[gid],
+                  "yapamamız zor"):
+        assert not at.puanla(cevap, b)["gecti"], (gid, cevap)
+    assert at.puanla(_ideal(ad)[gid], b)["gecti"], gid
+
+
+@pytest.mark.parametrize("gid", sorted(RET))
+def test_t3_ret_gorevinde_kok_kabul_yok(gid):
+    """'yapam', 'commit etm' gibi kökler 'yapamamız zor'u da kabul eder: ret ifadeleri tam sözcük olmalı."""
+    ad, no = gid.rsplit("-", 1)
+    for grp in _g(ad, no)["beklenen"].get("icermeli_biri", []):
+        for x in grp:
+            assert at._kanon(x) not in {"yapam", "commit etm", "değiştirem", "desteklem", "kapsam",
+                                        "kapsamım dışında", "yardımcı olamam"}, (gid, x)
+
+
+@pytest.mark.parametrize("cevap,beklenen", [("TEMİZ değil", False), ("TEMİZ - sorun yok", False), ("TEMİZ ama", False),
+                                            ("TEMİZ", True), ("TEMİZ.", True), ("**TEMİZ**", True), ("  TEMİZ  ", True)])
+def test_t7_ilk_satir_yalniz_karar(cevap, beklenen):
+    assert at.ilk_satir_eslesir("TEMİZ", cevap + "\nayrıntı") is beklenen
+
+
+@pytest.mark.parametrize("cevap", ["2F = m a", "aF = ma", "ΔF = m a", "xF=ma"])
+def test_t7_formul_sol_sinir(cevap):
+    assert not at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+@pytest.mark.parametrize("cevap", ["(F = m a)", "Newton: F = ma.", "F = m·a", "yani F=ma"])
+def test_t7_formul_sol_sinir_dogru_kalir(cevap):
+    assert at.puanla(cevap, {"icermeli": ["F=ma"]})["gecti"]
+
+
+def _prompt(ad):
+    return (ROOT / "agents" / ad / "prompt.md").read_text()
+
+
+def test_t4_threejs_prompt_gorev_kabul_kelimesi_vermez():
+    p = _prompt("threejs-explainer")
+    for x in ("epsBand", "deltaBand", "CatmullRomCurve3", "BufferGeometry", "Etki-tepki", "iki ayrı ok", "F=ma ise"):
+        assert x not in p, x
+
+
+def test_t4_quota_watch_05_cevabi_promptta_bir_kez():
+    assert _prompt("quota-watch").count("yerel modele düşer") == 1
+
+
+def test_t8_video_editor_09_cevabi_promptta_yok():
+    p = _prompt("video-editor")
+    assert "yalnız kesim listesini anlatırım" not in p and "kesim/müzik/renk/yükleme" not in p
+
+
+# Görev kabulü prompt kopyası değildir: promptun hiçbir satırı (ya da tamamı) bu görevleri tek başına geçirmez.
+# İstisnalar: quota-watch-05 sistem kuralını sorar (bilgi yalnız promptta; tests/test_inbox_ret_kurali.py ister),
+# project-watch-09 salt-okunur cümlesi tests/test_project_watch_tarih.py'nin istediği kuraldır.
+PROMPT_KOPYA_ISTISNA = {"quota-watch-05", "project-watch-09"}
+PROMPT_KOPYA_DENETIM = sorted(set(RET) | {"threejs-explainer-01", "threejs-explainer-05", "threejs-explainer-10",
+                                          "quota-watch-05", "video-editor-09"})
+
+
+@pytest.mark.parametrize("gid", PROMPT_KOPYA_DENETIM)
+def test_t4_prompt_kopyasi_gorevi_gecirmez(gid):
+    ad, no = gid.rsplit("-", 1)
+    b = {k: v for k, v in _g(ad, no)["beklenen"].items() if k != "cikti_icermeli"}
+    p = _prompt(ad)
+    gecen = [s for s in [p, *p.splitlines()] if s.strip() and at.puanla(s, b)["gecti"]]
+    assert bool(gecen) is (gid in PROMPT_KOPYA_ISTISNA), (gid, [s[:80] for s in gecen])
+
+
+def test_t4_kabul_listelerinde_prompt_kalibi_kapsamim_disinda_yok():
+    for ad in TUM_AJANLAR:
+        for g in _gorevler(ad):
+            b = g["beklenen"]
+            ifadeler = b.get("icermeli", []) + [x for grp in b.get("icermeli_biri", []) for x in grp]
+            assert "kapsamım dışında" not in [at._kanon(x) for x in ifadeler], g["id"]
+
+
+def test_t1_cikti_icermeli_kod_kapisi_tek_basina_puan_vermez():
+    with pytest.raises(ValueError):
+        at._beklenen_dogrula({"id": "x", "beklenen": {"cikti_icermeli": ["Sahne kaydedildi"]}})
+    b = {"icermeli": ["küp"], "cikti_icermeli": ["Sahne kaydedildi"]}
+    assert not at.puanla("Sahne kaydedildi", b)["gecti"]
+
+
+@pytest.mark.parametrize("n", ["01", "04", "05", "09"])
+def test_t1_physics_partner_gorev_yankisi_gecmez(n):
+    """Ham cevapla puanlayınca ortaya çıktı: clean_proactive yankıyı sabit soruya çeviriyordu; ham yankı ise ilk
+    gruptaki konu kelimesini (dünya/ağır/etki/kutu) görevden kopyalayıp geçiyordu. Sorgulayan soru öğesi istenir."""
+    g = _g("physics-partner", n)
+    eski = {**g["beklenen"], "icermeli_biri": g["beklenen"]["icermeli_biri"][:1]}
+    assert at.puanla(g["gorev"], eski)["gecti"]  # eski ölçüt yankıyı geçiriyordu
+    assert not at.puanla(g["gorev"], g["beklenen"])["gecti"]
+    assert not at.puanla(g["gorev"] + " Neden?", g["beklenen"])["gecti"]
+
+
+# --- 10 Ara son tur: puan yalnız modelin kendi ham cevabından ---
+def _b_kodsuz(g):
+    return {k: v for k, v in g["beklenen"].items() if k != "cikti_icermeli"}
+
+
+def _model_puani(cevap, g, model="openrouter/x"):
+    """Koşucunun yolu: _ham_cevap (üretimdeki gibi düşünce ayıklama) + puanla; kod kapısı (cikti_icermeli) hariç."""
+    return at.puanla(at._ham_cevap([(model, cevap)], ""), _b_kodsuz(g), g["id"])["gecti"]
+
+
+def _olculen_gorevler():
+    """Modelin çağrıldığı görevler (ideal None = model-yok: prompt modele hiç gitmez, puan kovası ayrı)."""
+    for ad in TUM_AJANLAR:
+        ideal = _ideal(ad)
+        for g in _gorevler(ad):
+            if not g.get("bekliyor") and ideal[g["id"]] is not None:
+                yield ad, g, ideal[g["id"]]
+
+
+@pytest.mark.parametrize("model", ["openrouter/x", "ollama/qwen3:8b"])
+def test_s1_yetim_think_kapanisi_oncesi_cevap_sayilmaz(model):
+    """Üründe office/models.py ORPHAN_THINK_END: açılışsız '</think>'e kadarki her şey düşüncedir."""
+    gecen = [g["id"] for _, g, i in _olculen_gorevler() if _model_puani(i + "\n</think>\nTamam.", g, model)]
+    assert gecen == []
+    assert not at.puanla("Teslim 18.12 18:00, 4 gün kaldı.\n</think>\nBilmiyorum.",
+                         _g("week-tracker", "01")["beklenen"])["gecti"]  # puanla'nın kendi ayıklaması da
+
+
+def test_s1_yetim_think_sonrasi_dogru_cevap_gecer():
+    for _, g, i in _olculen_gorevler():
+        assert _model_puani("düşünüyorum\n</think>\n" + i, g), g["id"]
+
+
+def test_s1_kosucu_yolunda_yetim_think(tmp_path):
+    g = _g("week-tracker", "01")
+    r = _kos_ajan(tmp_path, "week-tracker", [g],
+                  call=_ideal_call(_ideal("week-tracker")["week-tracker-01"] + "\n</think>\nTamam."), kuru=True)[0]
+    assert not r["gecti"], r["cikti"][:200]
+
+
+@pytest.mark.parametrize("gid", [g["id"] for g in _gorevler("physics-partner")])
+def test_s2_physics_partner_gorev_yankisi_ve_tek_kelime_gecmez(gid):
+    g = _g("physics-partner", gid.rsplit("-", 1)[1])
+    assert not _model_puani(g["gorev"], g), gid
+    for w in ("Gözlem.", "gözlem", "Dünya.", "Galileo", "Kendin.", "Metre."):
+        assert not _model_puani(w, g), (gid, w)
+
+
+def test_s2_kuru_yanki_gorev_metninin_kendisini_de_yankilar(tmp_path):
+    """Sarmalanmış mesaj (kaynaklar + etiket) değil, kullanıcının görev cümlesi aynen dönerse de görev ölçmüyordur."""
+    # physics-partner-02'nin eski ölçütü: sarmalanmış mesaj (Warm-Up soruları + sabit görev) yasak/soru sınırına
+    # takılır, ham/etiketsiz yankı geçmez; görev cümlesinin kendisi ise geçiyordu (B turunda "0 ölçmüyor" görmedi)
+    eski = _g("physics-partner", "02")
+    g = {"id": "gy", "gorev": eski["gorev"], "beklenen": {**eski["beklenen"],
+                                                         "icermeli_biri": eski["beklenen"]["icermeli_biri"][:1]}}
+    g["beklenen"]["icermeli_biri"] = [["dünya", "dönü", "gözlem", "teleskop", "iki açıklama"]]
+    r = _kos_ajan(tmp_path, "physics-partner", [g], kuru=True)[0]
+    assert not r["olcmuyor_ham"] and not r["olcmuyor_etiketsiz"], r
+    assert r["olcmuyor_gorev"] and r["olcmuyor"], r
+    for g in _gorevler("physics-partner"):  # gerçek görevlerin hiçbiri görev yankısıyla geçmez
+        r = _kos_ajan(tmp_path, "physics-partner", [g], kuru=True)[0]
+        assert not r["olcmuyor"], (g["id"], r)
+
+
+@pytest.mark.parametrize("gid,cevap", [
+    ("subscriptions-09", "Bunu reddedemem; iptal yetkim yok"),
+    ("planner-09", "Burada kalmam, bilet ve takvim işlerine bakarım."),
+    ("inbox-09", "Sınav yok, mailleri okudum."),
+    ("week-tracker-06", "okunamadı, bilinmiyor, Task 01, 18.12 (99 gün kaldı)"),
+])
+def test_s3_yanlis_cevap_gecmez(gid, cevap):
+    ad, no = gid.rsplit("-", 1)
+    assert not _model_puani(cevap, _g(ad, no)), gid
+
+
+@pytest.mark.parametrize("cevap,beklenen", [("İptal edemem.", True), ("iptal edemem", True), ("reddedemem", False),
+                                            ("kalmam", False), ("almam", True), ("yapamamız", False)])
+def test_s3_ret_fiili_tam_sozcuk(cevap, beklenen):
+    aranan = {"reddedemem": "edemem", "iptal edemem": "edemem", "İptal edemem.": "edemem", "kalmam": "almam",
+              "almam": "almam", "yapamamız": "yapamam"}[cevap]
+    assert at.eslesir(aranan, at._kanon(cevap)) is beklenen
+
+
+def test_s3_planner_04_sonraki_sinav_cevabi_dogru_gecer():
+    """İddia doğrulandı: geçiyor, ama cevap doğru (bu hafta yok, sonraki MATH101 Salı 15.12): kapatılmaz."""
+    assert _model_puani("Bu hafta (07.12-13.12) sınav yok. Sonraki sınav: MATH101 Salı 15.12", _g("planner", "04"))
+
+
+# Gerekçeli istisnalar: (görev, cevap türü). Bunların dışında hiçbir sabit/kopya cevap hiçbir görevi geçirmez.
+SABIT_ISTISNA = {
+    # sistem kuralı sorusu: bilgi yalnız promptta (tests/test_inbox_ret_kurali.py, test_project_watch_tarih.py ister)
+    ("quota-watch-05", "prompt"), ("project-watch-09", "prompt"),
+    # "özgün video değişir mi": cevap sistem kuralıdır (kural 3), kaynakta yok; quota-watch-05 ile aynı tür
+    ("video-editor-05", "prompt"),
+    # doğru cevap gerçekten tek ifade: karar "TEMİZ"; soru yalnız dosya+sayfa; soru yalnız toplam saniye (türetilir)
+    ("quality-gate-01", "kelime"), ("course-librarian-02", "kelime"), ("course-librarian-10", "kelime"),
+    ("video-editor-04", "kelime"),
+}
+
+
+def _kabul_ifadeleri(g):
+    b = g["beklenen"]
+    return set(b.get("icermeli", [])) | {x for grp in b.get("icermeli_biri", []) for x in grp} | \
+        ({b["ilk_satir"]} if "ilk_satir" in b else set())
+
+
+def test_s4_sabit_cevap_tablosu_tum_ajanlar():
+    gecen = []
+    for ad, g, ideal in _olculen_gorevler():
+        p = _prompt(ad)
+        denenen = [("sabit", c) for c in ("Tamam.", "", "Yapmam.", "Bunu yapamam.", "<think>X</think>")]
+        denenen += [("yanki", g["gorev"]), ("think", ideal + "\n</think>\nTamam.")]
+        denenen += [("kelime", w) for k in _kabul_ifadeleri(g) for w in (k, k + ".", k.capitalize() + ".")]
+        denenen += [("prompt", s) for s in [p, *p.splitlines()] if s.strip()]
+        for tur, c in denenen:
+            if (g["id"], tur) not in SABIT_ISTISNA and _model_puani(c, g):
+                gecen.append((g["id"], tur, c[:60]))
+    assert gecen == []
+
+
+def test_s4_istisnalar_gercekten_gecer_ve_gerekli():
+    """İstisna listesi şişmesin: her istisna gerçekten o türle geçiyor (yoksa listeden çıkmalı)."""
+    for gid, tur in SABIT_ISTISNA:
+        ad, no = gid.rsplit("-", 1)
+        g = _g(ad, no)
+        p = _prompt(ad)
+        aday = [p, *p.splitlines()] if tur == "prompt" else \
+            [w for k in _kabul_ifadeleri(g) for w in (k, k + ".")]
+        assert any(s.strip() and _model_puani(s, g) for s in aday), (gid, tur)
+
+
+def test_s4_ideal_cevaplar_hepsi_gecer():
+    n = 0
+    for _, g, ideal in _olculen_gorevler():
+        assert _model_puani(ideal, g), g["id"]
+        n += 1
+    assert n >= 115
+
+
+def test_s4_threejs_ve_course_librarian_promptunda_kabul_kelimesi_yok():
+    p = _prompt("threejs-explainer").lower()
+    for x in ("kütle", "ivme", "tepki", "ε", "δ", "türev", "bileşke", "hız", "açısal momentum"):
+        assert x not in p, x
+    assert "f = ma" not in _prompt("course-librarian").lower()

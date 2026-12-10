@@ -164,6 +164,36 @@ def gather(task: str, context: dict) -> dict[str, str]:
                 else f"okunamadı: {type(exc).__name__}: {exc}"}
 
 
+def _one_deadline_mail(task: str, mails: list[Mail], contacts: dict, sample: bool) -> dict[str, str] | None:
+    query = _lower(task).replace("ı", "i")
+    if not re.search(r"teslim|deadline|son saat|son gun", query) or not re.search(r"özet|saat|tarih", query):
+        return None
+    if re.search(r"taslak|yanıtla|cevap yaz|ilet |sil ", query):
+        return None
+    addresses = {addr.lower() for addr in ADDRESS.findall(query)}
+    for alias, addr in contacts.items():
+        name = _lower(alias).replace("ı", "i")
+        if len(name) >= 3 and re.search(rf"(?<!\w){re.escape(name)}(?:['’]?(?:un|in|nun|nin))?(?!\w)", query):
+            addresses.add(addr.lower())
+    if len(addresses) != 1:
+        return None
+    matches = [m for m in mails if m.sender.lower() in addresses
+               and not suspicious(m) and DEADLINE.search(_lower(m.subject))]
+    if len(matches) == 1:
+        mail = matches[0]
+        parts = ["Konu: " + mail.subject]
+        if mail.body:
+            body = " ".join(mail.body.split())
+            parts.append("E-postadan alıntı: «" + body[:600] + ("…" if len(body) > 600 else "") + "»")
+        text = "\n".join(parts)
+    else:
+        text = ("Bu gönderenden tek bir teslim e-postası belirleyemedim. "
+                "Birden fazla eşleşme varsa konu başlığını belirt.")
+    if sample:
+        text = SAMPLE_NOTE + "\n\n" + text
+    return {"tek_mod_mail": "1", "_skip_model": "1", "_metin": text}
+
+
 def _gather(task: str, context: dict) -> dict[str, str]:
     env = context.get("env") if context.get("env") is not None else os.environ
     sample = False
@@ -178,7 +208,12 @@ def _gather(task: str, context: dict) -> dict[str, str]:
         if not Path(folder).is_dir():
             raise InboxError(f"mail klasörü yok ({folder})")
         mails = read_folder(Path(folder))
-    important = list(load_contacts(_office_dir(context)).values())
+    contacts = load_contacts(_office_dir(context))
+    if not context.get("trigger") and context.get("allow_focused_mail", True):
+        focused = _one_deadline_mail(str(context.get("sentence") or task), mails, contacts, sample)
+        if focused is not None:
+            return focused
+    important = list(contacts.values())
     ranked = sorted(mails, key=lambda m: (priority(m, important), m.date), reverse=True)
     flagged = [m for m in ranked if suspicious(m)]
     lines = [f"{m.id} | {m.sender} | {m.subject} | puan {priority(m, important)}"

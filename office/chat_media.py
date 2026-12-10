@@ -1,0 +1,147 @@
+"""Local attachment receipts and explicit video-editor operations for the chat."""
+import json
+import math
+import os
+import re
+import subprocess
+from collections import OrderedDict
+from pathlib import Path
+from threading import Lock
+from time import monotonic
+from urllib.parse import quote
+from uuid import uuid4
+
+from fastapi import HTTPException
+from .agent_runner import AgentOutput, load_tools
+from .config import load_agents
+from .secretary import OfficeReply
+
+MAX_BYTES = 64 * 1024 * 1024
+TYPES = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
+VIDEO_RESULT = re.compile(r"^kurgu hazır: outbox/video/([^/\\]+\.mp4)$")
+SCENE_POLICY = ("sandbox allow-scripts; default-src 'none'; "
+                "script-src 'unsafe-inline' https://cdn.jsdelivr.net/npm/three@0.180.0/ "
+                "https://cdn.jsdelivr.net/npm/three@0.170.0/; "  # 0.170: scenes saved before the r180 shell
+                "style-src 'unsafe-inline'; img-src data: blob:; media-src blob:; "
+                "form-action 'none'; base-uri 'none'")
+
+
+def _run(argv, **kwargs):
+    if "-i" in argv:
+        i = argv.index("-i")
+        argv = [*argv[:i], "-nostdin", "-protocol_whitelist", "file",
+                "-format_whitelist", "mov,matroska,webm", *argv[i:]]
+    return subprocess.run(argv, timeout=45, **kwargs)
+
+
+def _validated(path):
+    command = [os.environ.get("FFPROBE_BIN") or "ffprobe", "-v", "error",
+               "-protocol_whitelist", "file", "-format_whitelist", "mov,matroska,webm",
+               "-show_entries", "format=duration:stream=codec_type,width,height",
+               "-of", "json", str(path)]
+    try:
+        meta = json.loads(subprocess.check_output(command, stderr=subprocess.DEVNULL, timeout=8))
+        duration = float(meta["format"]["duration"])
+        video = next(s for s in meta["streams"] if s["codec_type"] == "video")
+        if not 0 < duration <= 300 or not 0 < video["width"] * video["height"] <= 4096 * 2160:
+            raise ValueError
+    except (subprocess.SubprocessError, OSError, KeyError, ValueError, StopIteration, TypeError):
+        raise HTTPException(422, "Okunabilir bir video yükle (en fazla 5 dakika ve 4K).") from None
+    return duration
+
+
+def artifact(root, section, name):
+    suffix = {"scenes": ".html", "video": ".mp4"}.get(section)
+    if not suffix or not name or name.startswith(".") or any(c in name for c in "/\\\x00") or not name.endswith(suffix):
+        return None
+    folder = root.resolve() / "outbox" / section
+    p = folder / name
+    if p.resolve() != p or not p.is_file():
+        return None
+    return {"url": f"/chat/output/{section}/{quote(name)}",
+            "label": "Sahneyi aç" if section == "scenes" else "Düzenlenen videoyu aç"}
+
+
+class ChatMedia:
+    def __init__(self, root, agents_dir, store):
+        self.root, self.agents_dir, self.store = root, agents_dir, store
+        self.folder = root.resolve() / "memory" / "chat_uploads"
+        self.uploads = OrderedDict()
+        self.lock = Lock()
+
+    async def upload(self, request, key, name):
+        suffix = Path(name).suffix.lower()
+        if not key or suffix not in TYPES:
+            raise HTTPException(422, "MP4, MOV, M4V, MKV veya WebM video seç.")
+        if int(request.headers.get("content-length") or 0) > MAX_BYTES:
+            raise HTTPException(413, "Video en fazla 64 MB olabilir.")
+        self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if self.folder.resolve() != self.folder:
+            raise HTTPException(503, "Video klasörü geçersiz.")
+        with self.lock:
+            for ticket, (_, _, _, path, saved) in list(self.uploads.items()):
+                if monotonic() - saved > 3600:
+                    path.unlink(missing_ok=True)
+                    self.uploads.pop(ticket, None)
+            if len(self.uploads) >= 16:
+                raise HTTPException(429, "Yerel video alanı dolu. Bir süre sonra tekrar dene.")
+        # Browser filenames never become filesystem paths.
+        ticket = uuid4().hex
+        path = self.folder / (ticket + suffix)
+        total = 0
+        try:
+            with path.open("xb") as fh:
+                path.chmod(0o600)
+                async for chunk in request.stream():
+                    total += len(chunk)
+                    if total > MAX_BYTES:
+                        raise HTTPException(413, "Video en fazla 64 MB olabilir.")
+                    fh.write(chunk)
+            from starlette.concurrency import run_in_threadpool
+            duration = await run_in_threadpool(_validated, path)
+            with self.lock:
+                self.uploads[ticket] = (key, Path(name).name[:100], duration, path, monotonic())
+        except BaseException:
+            path.unlink(missing_ok=True)
+            raise
+        return {"id": ticket, "duration": round(duration, 2)}
+
+    def plan(self, key, ticket, sentence):
+        with self.lock:
+            row = self.uploads.get(ticket) if isinstance(ticket, str) else None
+        if not row or not key or row[0] != key or monotonic() - row[4] >= 3600 or not row[3].is_file():
+            raise HTTPException(404, "Video eki bulunamadı. Yeniden seç.")
+        _, name, duration, source, _ = row
+        tid = uuid4().hex[:12]
+        def reply(text, approvals=()):
+            return OfficeReply(tid, text, [AgentOutput("video-editor", text)], list(approvals), "answer")
+        spec = load_agents(self.agents_dir, skipped=[]).get("video-editor")
+        words = sentence.casefold().replace("i\u0307", "i")
+        edge = re.search(r"\b(ilk|son)\s+(\d{1,3}(?:[.,]\d{1,2})?)\s*(?:saniye\w*|sn)\b", words)
+        editing = bool(re.search(r"\b(?:(?:kes|at|çıkar)iver(?:sene)?|kırp(?:ıver(?:sene)?|sana)?|(?:kes|at|çıkar)(?:sana)?|temizle(?:sene)?)\b", words))
+        analysis_only = bool(re.search(r"\b(?:kesme|kesiverme|kırpma|atmayıver|dokunma|sadece\s+(?:ölç|analiz|raporla))\b", words))
+        if analysis_only:
+            return reply(f"{name}: {duration:.2f} saniye. Video değiştirilmedi.")
+        if editing and edge:
+            n = float(edge[2].replace(",", "."))
+            if not math.isfinite(n) or not 0 < n < duration:
+                return reply(f"Klip {duration:.2f} saniye. Bundan kısa bir kesme süresi yaz.")
+            cuts = [(0, n)] if edge[1] == "ilk" else [(duration - n, duration)]
+        elif editing and "sessiz" in words and spec:
+            tool = load_tools(spec)
+            try:
+                spans = tool.silences(source, run=_run, ffmpeg_bin=os.environ.get("FFMPEG_BIN") or "ffmpeg")
+                cuts = tool.cut_list(spans, [], duration)
+            except (OSError, RuntimeError, subprocess.SubprocessError):
+                return reply("Sessizlik ölçülemedi. Videoyu değiştirmedim.")
+            if not cuts:
+                return reply("Kesilecek kadar uzun sessizlik bulamadım. Videoyu değiştirmedim.")
+        else:
+            return reply(f"{name} yüklendi ({duration:.2f} saniye). İlk veya son kaç saniyeyi keseyim? İstersen sessizlikleri de kesebilirim.")
+        payload = {"input": str(source), "cuts": cuts, "chat_upload": True, "display_name": name}
+        aid = self.store.pending_duplicate("video-editor", "video_cut", payload)
+        if aid is None:
+            aid = self.store.add_approval(tid, "video-editor", "video_cut", payload,
+                                          "Yüklenen videodan yeni bir kurgu üret.", "user")
+        ranges = ", ".join(f"{a:.2f}–{b:.2f} sn" for a, b in cuts[:8])
+        return reply(f"{name} için kesilecek yer: {ranges}. Orijinal değişmez. Yeni videoyu üretmek için onayla.", [aid])

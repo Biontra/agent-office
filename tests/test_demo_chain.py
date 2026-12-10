@@ -111,7 +111,8 @@ def test_demo_sentence_chain(office):
     assert len(sends) == 1 and sends[0]["payload"]["to"] == "mentor@example.com"
     assert not [r for r in rows if r["agent"] == "secretary"]  # the keyword marker was replaced...
     markers = [r for r in covered if r["agent"] == "secretary"]
-    assert [m["action"] for m in markers] == ["calendar_write"]  # ...and is marked covered
+    # kontrol turu 3: boş {"istek"} takvim işareti hiç açılmaz; planner'ın dolu taslağı tek takvim onayıdır
+    assert markers == [] and not [r for r in store.approvals(None) if r["agent"] == "secretary"]
     assert set(reply.pending_approvals) == {r["id"] for r in rows}
     assert not list(office.rglob("*.eml"))
     assert not (office / "outbox").exists()  # nothing approved, nothing written, nothing sent

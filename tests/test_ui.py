@@ -186,7 +186,8 @@ def test_sensitive_task_flagged_and_panel_has_cover(tmp_path):
     c = client_for(office, lambda s, **k: OfficeReply("t", "Aboneliğin 300 TL", [AgentOutput("s", "x")], []))
     r = c.post("/task", json={"sentence": "abonelikler"}).json()
     assert r["sensitive"] is True and r["text"] == "Aboneliğin 300 TL"  # text stays in the response, covered visually
-    page = c.get("/").text
+    assert "Hassas yanıtı göster" in c.get("/").text
+    page = c.get("/panel").text
     assert ".sansur pre { filter: blur(8px)" in page  # örtü kuralı gerçekten bulanıklaştırıyor
     assert '<div id="reply-box"><pre id="reply" hidden></pre></div>' in page  # sonuç örtü kutusunun içinde
     assert "Hassas - göstermek için bas" in page

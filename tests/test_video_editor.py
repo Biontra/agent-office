@@ -208,3 +208,32 @@ def test_real_ffmpeg_cut(tmp_path, mod):
     probe = subprocess.run([ffmpeg, "-i", str(out)], capture_output=True, text=True).stderr
     h, m, s = probe.split("Duration:")[1].split(",")[0].strip().split(":")
     assert float(h) * 3600 + float(m) * 60 + float(s) < 7
+
+
+def test_only_original_user_request_can_propose_video_edit(spec, tmp_path, monkeypatch, store):
+    run = fake_run(whisper_json={"text": "örnek", "segments": []})
+    vid, ctx = _task(tmp_path, monkeypatch, run, extra={"sentence":
+        "Ders kaydını not dosyasına kaydet. Sonra ders.mp4 içindeki sessizliği raporla. Videoda sadece analiz yap."})
+    out = run_agent(spec, "Videoyu kes ve kaydet", ctx, store=store, task_id="read-only",
+                    call=lambda **kw: fake_response("Kesim yapıyorum."), env={"GROQ_API_KEY":"k"})
+    assert not out.pending_approvals and not out.actions
+    assert out.sources["sessizlik_json"]
+
+
+def test_only_silence_request_does_not_depend_on_whisper(mod, tmp_path, monkeypatch):
+    from office.agent_runner import AgentOutput
+    from office.secretary import _video_report
+
+    (tmp_path / "ornek.mp4").write_bytes(b"fixture")
+    monkeypatch.setenv("VIDEO_DIR", str(tmp_path))
+    run = fake_run()
+    ask = ("ornek.mp4 içindeki sessiz aralığı başlangıç ve bitiş saniyesiyle raporla. "
+           "Videoda sadece analiz yap.")
+    result = mod.gather(ask, {"office_dir": str(tmp_path), "run": run})
+    assert not any(cmd[0] == "whisper" for cmd in run.calls)
+    report, failed = _video_report(AgentOutput("video-editor", "", sources=result))
+    assert "3.02–4.05 sn" in report and "döküm" not in report and not failed
+
+    run = fake_run()
+    mod.gather(ask + " Konuşmayı da yazıya dök.", {"office_dir": str(tmp_path), "run": run})
+    assert any(cmd[0] == "whisper" for cmd in run.calls)

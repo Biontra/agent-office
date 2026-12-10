@@ -14,7 +14,10 @@ EXTENSIONS = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 MAX_CHARS = 20000
 MIN_CUT = 0.3
 FILLER = re.compile(r"^(e{2,}|ı{2,}|şey|yani)$")
-CUT_REQUEST = re.compile(r"\b(kes|kesin|kesip|kesme\w*|kesim\w*|kurgula\w*|edit\w*|sessizlik\w*\s+at\w*)\b")
+CUT_REQUEST = re.compile(r"\b(?:kes|kesin|kesip|kurgula|montajla|kırp|kesmeni\s+istiyorum|"
+                         r"sessizlik\w*\s+at)\b", re.I)
+ANALYZE_ONLY = re.compile(r"\b(?:kesme|kırpma|dokunma|değiştirme|sadece\s+(?:ölç|raporla|analiz)|"
+                          r"yalnız(?:ca)?\s+(?:ölç|raporla|analiz))\b", re.I)
 _SIL_START = re.compile(r"silence_start:\s*(-?[\d.]+)")
 _SIL_END = re.compile(r"silence_end:\s*(-?[\d.]+)")
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d+):([\d.]+)")
@@ -137,6 +140,23 @@ def gather(task: str, context: dict) -> dict[str, str]:
     except Exception as exc:
         found = []
         out["sessizlik"] = f"okunamadı: {exc}"
+    else:
+        out["sessizlik_json"] = json.dumps(found)
+    request = str(context.get("sentence") or task)
+    if (not context.get("trigger") and ANALYZE_ONLY.search(request)
+            and re.search(r"\bsessiz\w*", task, re.I)
+            and re.search(r"\bsessiz\w*", request, re.I)
+            and not re.search(r"konuş|transkr|dolgu|altyazı|yazıya dök|döküm|ne anlat|videoyu özet", request, re.I)):
+        # A read-only silence measurement doesn't require transcription, a model, or an approval.
+        out["yalniz_sessizlik"] = "1"
+        out["kesimler_json"] = "[]"
+        out["_skip_model"] = "1"
+        if "sessizlik_json" in out:
+            out["_metin"] = "Sessizlik: " + ", ".join(f"{a:.2f}–{b:.2f} sn" for a, b in found) if found else "Sessizlik bulunmadı."
+            out["sessizlik_olcumu"] = "; ".join(f"{a:.2f} sn, {b:.2f} sn" for a, b in found)
+        else:
+            out["_metin"] = "Videodaki sessizlik ölçülemedi."
+        return out
     fillers: list[tuple[float, float]] = []
     try:
         raw = _recording_tools().transcribe(
@@ -151,7 +171,14 @@ def gather(task: str, context: dict) -> dict[str, str]:
         out["metin"] = text if text.strip() else "okunamadı: döküm boş (whisper metin döndürmedi)"
     except Exception as exc:
         out["metin"] = f"okunamadı: {exc}"
-    out["kesimler_json"] = json.dumps([list(c) for c in cut_list(found, fillers, duration)])
+    cuts = cut_list(found, fillers, duration)
+    out["kesimler_json"] = json.dumps(cuts)
+    # Give the auditor the same display precision as the user-facing report.
+    if found:
+        out["sessizlik_olcumu"] = "; ".join(f"{a:.2f} sn, {b:.2f} sn" for a, b in found)
+    if cuts:
+        out["kesim_olcumu"] = "; ".join(f"{a:.2f} sn, {b:.2f} sn" for a, b in cuts)
+        out["kesim_suresi"] = f"{sum(b - a for a, b in cuts):.1f} sn"
     return out
 
 
@@ -168,8 +195,9 @@ def _input_path(name: str, context: dict) -> Path | None:
 def actions(text: str, sources: dict, context: dict) -> list[dict]:
     """One proposal at most; the cut list comes from code (kesimler_json), never from the model text."""
     triggered = str(context.get("trigger") or "").startswith("event:")
-    request = f"{context.get('sentence', '')} {sources.get('gorev', '')}".lower()
-    if not triggered and not CUT_REQUEST.search(request):
+    # A model-generated subtask cannot add editing rights to a report-only user request.
+    request = str(context.get("sentence") or sources.get("gorev") or "")
+    if not triggered and (ANALYZE_ONLY.search(request) or not CUT_REQUEST.search(request)):
         return []
     try:
         cuts = json.loads(sources.get("kesimler_json") or "[]")

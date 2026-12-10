@@ -222,7 +222,7 @@ def gather(task: str, context: dict) -> dict[str, str]:
     out["bugun"] = f"{DAY_NAMES[now.weekday()]} {now:%d.%m.%Y}: " + ("; ".join(today) if today else "olay yok")
     week_end = start + timedelta(days=7)
     out["takvim"] = "\n".join(_fmt(e) for e in events if e.start < week_end) or "olay yok"
-    out["sinavlar"] = "\n".join(_fmt(e) for e in exams(events) if e.end > now) or "sınav yok"
+    out["sinavlar"] = "\n".join(_fmt(e) for e in sorted(exams(events), key=lambda e: e.start) if e.end > now) or "sınav yok"
     avoid = avoid_windows(context.get("preferences") or [])
     blocks = plan_blocks(events, now, avoid=avoid)
     out["bloklar_json"] = json.dumps(

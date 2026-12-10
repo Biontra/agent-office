@@ -18,11 +18,18 @@
   pre { white-space: pre-wrap; background: #f5f5f7; padding: .8rem; border-radius: 6px; }
   table { border-collapse: collapse; width: 100%; font-size: .9rem; }
   td, th { border-bottom: 1px solid #ddd; padding: .3rem .4rem; text-align: left; }
+  .panel-top { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem 1rem; }
+  .panel-top h1 { margin: 0; }
+  .chat-link { display: inline-block; padding: .45rem .8rem; border: 1px solid #c8d5c8; border-radius: .6rem; color: #254c32; font-weight: 650; }
+  .chat-link:focus-visible { outline: 2px solid #456d4a; outline-offset: 3px; }
   .muted { color: #6e6e73; font-size: .9rem; }
 </style>
 </head>
 <body>
-<h1>agent-office</h1>
+<header class="panel-top">
+  <h1>Agent Office · Yönetim</h1>
+  <a class="chat-link" href="/sohbet">← Sohbete dön</a>
+</header>
 <p class="muted">Sekretere tek cümle yaz. Göndermek, silmek, ödemek ve takvime yazmak onayına düşer.</p>
 
 <form id="task">

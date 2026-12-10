@@ -172,7 +172,7 @@ def test_4_devir_etiketsiz_tek_soru_take_turn_ile_ayni(tmp_path):
     (office / "physics").mkdir()
     call = lambda model, messages, **kw: fake_response(_turn("Bir adım geri.\nSORU: Neden?"))  # noqa: E731
     env = {**ENV, "PHYSICS_DIR": str(office / "physics")}
-    reply = handle("Fizik partneri: selam", office_dir=office, call=call, env=env)
+    reply = handle("/fizik selam", office_dir=office, call=call, env=env)
     tools = _pp_tools()
     msg, _, _ = tools.take_turn("selam", tools.new_state("selam"), store=Store(tmp_path / "x.db"), task_id="t",
                                 call=call, env=env, chain=["groq/x"])
