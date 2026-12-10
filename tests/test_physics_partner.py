@@ -327,3 +327,15 @@ def test_invalid_model_output_still_asks_about_the_users_comparison(mod, store):
     assert "ağır olan daha az hızlanır" in msg and "hangi gözlem" in msg
     assert "Fikrimi hocam gibi" not in msg
     assert state["iddia"][-1]["metin"] == claim
+
+
+def test_explicit_scene_leaves_physics_without_asking_physics_model(office):
+    scene = office / "agents" / "threejs-explainer"
+    shutil.copytree(office / "agents" / "project-watch", scene)
+    models = Models([turn("Neye dayanıyorsun?"), turn("Ay'da ne görüyorsun?")])
+    run(office, "/fizik Ay niye karanlık?", models)
+    reply = handle("bana dönen bir küpü göster, 3 boyutlu sahne olsun", office_dir=office,
+                   call=models, env=ENV, from_user=True)
+    assert [out.agent for out in reply.outputs] == ["threejs-explainer"]
+    assert models.kinds().count("physics") == 1
+    assert sessions(office).suspended_session("physics-partner") is not None

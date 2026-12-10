@@ -1720,6 +1720,14 @@ def _handle(sentence: str, office_dir: Path, office: dict, store: Store, agents:
     # External MCP requests still enter the audit, but a keyword is never an actionable draft.
     seen = _add_seen([], [{"istek": sentence}]) if explicit_actions and not from_user else []
 
+    # An explicit 3D deliverable is not another physics discussion turn. Keep the discussion
+    # available via /fizik, and route the scene without a model deciding whether to switch.
+    scene_switch = (handoff and from_user and command_rest(sentence) is None
+                    and _scene_plan(instruction, agents) is not None)
+    if scene_switch:
+        active = store.active_session()
+        if active and active["agent"] == "physics-partner":
+            store.update_session(active["id"], status="suspended")
     handed = _handoff(sentence, agents, store, task_id, pending, call=call, env=env) if handoff else None
     if handed is not None:
         return handed
