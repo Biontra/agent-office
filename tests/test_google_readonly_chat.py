@@ -463,3 +463,26 @@ def test_local_course_finds_definition_in_subject_folder_without_guessing(tmp_pa
               "bizim notlarda limit kullanılarak türevin tanımlandığı sayfayı bul"):
         reply = reader.respond(q)
         assert reply and "Türev ve Tanım.txt, s. 2" in reply and "Gündem.txt" not in reply, q
+
+
+def test_agenda_handles_split_day_words_and_conversational_order(monkeypatch):
+    from datetime import date
+    from office.google_readonly import GoogleReadOnly
+
+    monkeypatch.setattr("office.daily_chat.istanbul_today", lambda: date(2026, 12, 11))
+    reader = GoogleReadOnly("owner@example.invalid")
+    queried = []
+
+    def fake(*args):
+        queried.append(args[args.index("--from") + 1][:10])
+        return {"items": []}
+
+    monkeypatch.setattr(reader, "_json", fake)
+    for q in ("bu gün takvimde ne var", "takvimimde bugün neler var",
+              "bi bak bu gün takvimim nasıl", "bu gün takvime baksana ne var",
+              "bu gün takvimde ne var sadece akşamı yaz"):
+        assert "Google Takvim" in (reader.respond(q) or ""), q
+    for q in ("bu gün takvime sınav ekle", "bu gün takvimde mi çalışıyor",
+              "bu gün takvimde ne var diye sormuyorum", "bu gün ders planı yaz"):
+        assert reader.respond(q) is None, q
+    assert queried == ["2026-12-11"] * 5

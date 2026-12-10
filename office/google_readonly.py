@@ -80,6 +80,9 @@ def _read_spelling(query):
 
 
 def _agenda_selection(query):
+    # Normalize split relative dates before applying the same read-only rules and filters.
+    query = re.sub(r"\bbu gun\b", "bugun", query)
+    query = re.sub(r"^(?:(?:bi|bir) bak|lutfen|bi baksana)[ ,]+", "", query)
     part = _DAY_CLAUSE.search(query)
     if part and (period := _agenda_period(query[:part.start()].strip(" ,;.!?"))):
         return period, part[1]
@@ -136,6 +139,13 @@ def _agenda_period(query):
             return "week"
         if _DAY_REQUEST.fullmatch(text) or _CAL_NO_DATE.fullmatch(text):
             return "today"
+        noun = r"(?:takvimde|takvimim|ajandam(?:da)?|programim)"
+        ask = r"(?:ne(?: var)?|nasil)"
+        reordered = re.fullmatch(noun + r" (bugun|yarin) " + ask, text)
+        lookup = re.fullmatch(r"(bugun|yarin) (?:takvime|takvimime|ajandama|programima) "
+                              r"(?:bak|baksana|bakabilir misin)(?: " + ask + r")?", text)
+        if match := reordered or lookup:
+            return "today" if match[1] == "bugun" else "tomorrow"
         if _TOMORROW.fullmatch(text):
             return "tomorrow"
         if re.fullmatch(r"(bugun|yarin) (?:takvimim|programim) (?:ne|nasil)", text):
