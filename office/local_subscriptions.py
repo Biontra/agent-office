@@ -15,7 +15,7 @@ from .google_readonly import _one_edit
 
 _VENDORS = {"claude": "Claude", "chatgpt": "ChatGPT", "gemini": "Gemini",
             "github copilot": "GitHub Copilot", "cursor": "Cursor", "netflix": "Netflix",
-            "spotify": "Spotify", "adobe": "Adobe", "openrouter": "OpenRouter"}
+            "spotify": "Spotify", "adobe": "Adobe", "openrouter": "OpenRouter", "figma": "Figma"}
 _NUM = r"\d{1,6}(?:[,.]\d{1,2})?"
 _AMOUNT = re.compile(rf"(?<![\w.,+$−-])(?:\$[ ]*(?P<prefix>{_NUM})(?![\d,.])"
                      rf"|(?P<value>{_NUM})\s*(?P<unit>dolar|usd|tl|try|eur|euro|\$)(?!\w))")
@@ -24,6 +24,9 @@ _READ = re.compile(rf"(?=.*\b{_SUB}\b)(?=.*\b(?:durumda|nasil|listele|goster|gos
 _MONTH = re.compile(r"\b(?:bu|su) ay(?:a|in)?\b")
 _PAID = re.compile(r"\b(?:odedim|verdim|harcadim)\b")
 _WRITE = re.compile(r"\b(?:ekle|kaydet|kayda al|isle|yaz)(?:r misin|ar misin|er misin|sana|sene)?[.!?]*$")
+_PREVIEW = re.compile(r"\b(?:taslagini|taslak|onizleme)\s*(?:goster|hazirla)?\b")
+_PREVIEW_ONLY = re.compile(r"\b(?:kaydetme|ekleme|sadece taslak|sadece onizleme)\b")
+_OTHER_PERIOD = re.compile(r"\b(?:gecen|onceki|gelecek|sonraki) aya?\b|\byarin\b")
 _OTHER_ACTION = re.compile(r"\b(?:gonder\w*|iptal\w*|sil\w*|odeme\w* yap|satin al\w*|para aktar\w*|degistir\w*)\b")
 _CONFIRM = re.compile(r"abon[e]?lik kaydini (onayla|iptal et)")
 
@@ -99,6 +102,23 @@ class LocalSubscriptions:
                 return "Bu harcama zaten kayıtlı; ikinci kez eklemedim."
             return f"Kaydettim: {vendor}, {_amount(cents)} {currency} ({period}). Ödeme yapmadım."
 
+        if _PREVIEW.search(q) and _PREVIEW_ONLY.search(q) and _MONTH.search(q) and not _OTHER_ACTION.search(q):
+            # An explicit preview with "do not save" must not leave a confirmable draft.
+            clean = re.sub(r"\b(?:gecen|onceki) aya (?:sayma|yazma|ekleme)\b", "", q)
+            amounts = list(_AMOUNT.finditer(clean))
+            vendors = [name for raw, name in _VENDORS.items()
+                       if re.search(rf"\b{re.escape(raw)}(?:ya|ye|a|e)?\b", clean)]
+            with self._lock:
+                self._drafts.pop(key, None)
+            if _OTHER_PERIOD.search(clean) or len(amounts) != 1 or len(vendors) != 1:
+                return "Taslak hazırlamadım. Bu ay için tek servis, tutar ve para birimi yaz."
+            prefix, value, unit = amounts[0].groups()
+            cents = int(Decimal((prefix or value).replace(",", ".")) * 100)
+            if not cents:
+                return "Tutar sıfırdan büyük olmalı; bir şey kaydetmedim."
+            currency = {"$":"USD", "dolar":"USD", "usd":"USD", "tl":"TRY", "try":"TRY", "eur":"EUR", "euro":"EUR"}[
+                "$" if prefix else unit]
+            return f"Önizleme: {vendors[0]} · {_amount(cents)} {currency} ({month}). Bir şey kaydetmedim."
         # A negative payment instruction is compatible with drafting a record, never with taking payment.
         q = re.sub(r"[,;]?\s+para cekme(?:\s+(?:yalniz|yanliz))?\s*$", "", q)
         q = re.sub(r"\bysana$", "yazsana", q)

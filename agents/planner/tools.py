@@ -1,6 +1,7 @@
 """planner: study blocks computed in code from the ICS calendar; calendar writes only via approval."""
 
 import json
+import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -207,6 +208,11 @@ def after_run(out, sources: dict, context: dict) -> None:
 
 
 def gather(task: str, context: dict) -> dict[str, str]:
+    if os.getenv("OFFICE_GOOGLE_READ_ACCOUNT") and os.getenv("OFFICE_SHARED_GEMINI_MODEL"):
+        # This Mac has a private, direct Google reader, not the sample ICS used in demos.
+        # Do not expose private schedule or pretend an example is the user's calendar.
+        return {"_skip_model": "1", "_metin": "Bu istekte gerçek takvim kaynağını kullanamadım. "
+                "İstediğin günü açıkça yazarsan Google Takvim’den bakabilirim.", "takvim": "okunamadı: doğrulanmış Google okuması yok"}
     now = context.get("now") or datetime.now().replace(second=0, microsecond=0)
     out: dict[str, str] = {"gorev": task}
     start = datetime(now.year, now.month, now.day)

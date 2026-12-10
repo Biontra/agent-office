@@ -102,3 +102,16 @@ def test_unambiguous_vendor_typo_only_produces_a_draft(tmp_path):
     r=tracker.respond(str(uuid4()),"bu ay spotfy 59 tl giderlerime ekle")
     assert isinstance(r,SubscriptionDraft) and "Spotify" in r.text and "59 TRY" in r.text
     assert not tracker.path.exists()
+
+
+def test_preview_of_expense_has_no_approval_and_never_changes_records(tmp_path):
+    from office.local_subscriptions import LocalSubscriptions, SubscriptionDraft
+
+    ledger = LocalSubscriptions(tmp_path)
+    assert isinstance(ledger.respond("chat", "bu ay spotify 59 tl giderlerime ekle"), SubscriptionDraft)
+    text = ledger.respond("chat", "bu ay figmaya 15 dolar onceki aya sayma taslagini goster kaydetme")
+    assert isinstance(text, str) and "Figma" in text and "15 USD" in text and "kaydetmedim" in text
+    assert not ledger.path.exists()
+    assert "bulamadım" in ledger.respond("chat", "abonelik kaydını onayla")
+    assert not ledger.path.exists()
+    assert ledger.respond("chat", "figma 15 dolarlık paketi satın al") is None

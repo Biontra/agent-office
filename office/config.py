@@ -1,14 +1,15 @@
 """Office and agent configuration loading."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import logging
+import os
 import re
 
 import yaml
 
-from office.models import is_local
+from office.models import is_local, provider_has_key
 
 log = logging.getLogger(__name__)
 
@@ -190,6 +191,11 @@ def load_agents(agents_dir: Path, skipped: list[str] | None = None) -> dict[str,
     """skipped=None: a broken folder raises (ValueError, a yaml error, ...). With a list: every folder that
     cannot be loaded, whatever the reason, is left out; a SkippedFolder goes in the list and a warning in
     the log, the rest of the office still loads. A disabled folder (enabled: false) is never checked."""
+    # Optional single-provider runtime. Keep the authored model matrix in YAML;
+    # never reinterpret a local-only or sensitive agent as eligible for cloud.
+    shared = os.getenv("OFFICE_SHARED_GEMINI_MODEL", "").strip()
+    if not re.fullmatch(r"gemini/[a-zA-Z0-9._-]+", shared) or not provider_has_key(shared):
+        shared = ""
     agents: dict[str, AgentSpec] = {}
     for yml in sorted(Path(agents_dir).glob("*/agent.yaml")):
         folder = yml.parent.name
@@ -210,6 +216,8 @@ def load_agents(agents_dir: Path, skipped: list[str] | None = None) -> dict[str,
             log.warning("ajan klasörü atlandı: %s (%s)", detail, reason)
             continue
         if spec is not None:
+            if shared and not spec.sensitive and not is_local(spec.model):
+                spec = replace(spec, model=shared, fallback=[])
             agents[spec.name] = spec
     return agents
 

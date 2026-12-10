@@ -486,3 +486,17 @@ def test_agenda_handles_split_day_words_and_conversational_order(monkeypatch):
               "bu gün takvimde ne var diye sormuyorum", "bu gün ders planı yaz"):
         assert reader.respond(q) is None, q
     assert queried == ["2026-12-11"] * 5
+
+
+def test_live_mac_model_profile_does_not_fall_back_to_sample_calendar_or_spending(monkeypatch):
+    from office.agent_runner import load_tools
+    from office.config import load_agents
+
+    monkeypatch.setenv("OFFICE_GOOGLE_READ_ACCOUNT", "owner@example.invalid")
+    monkeypatch.setenv("OFFICE_SHARED_GEMINI_MODEL", "gemini/gemini-flash-lite-latest")
+    agents = load_agents("agents", skipped=[])
+    calendar = load_tools(agents["planner"]).gather("takvime bak", {"env": {}})
+    expenses = load_tools(agents["subscriptions"]).gather("harcamamı özetle", {"env": {}})
+    assert calendar["_skip_model"] == expenses["_skip_model"] == "1"
+    assert "gerçek takvim" in calendar["_metin"] and "elle" in expenses["_metin"]
+    assert "veri_kaynagi" not in expenses

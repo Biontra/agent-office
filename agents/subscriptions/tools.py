@@ -325,6 +325,10 @@ def gather(task: str, context: dict) -> dict[str, str]:
             except Exception:
                 answer = f"{names} tutarını doğrulayamadım; ekstreyi okuyamadım."
         return {"_skip_model": "1", "recorded_price_verified": "1", "_metin": answer}
+    if (os.getenv("OFFICE_GOOGLE_READ_ACCOUNT") and os.getenv("OFFICE_SHARED_GEMINI_MODEL")
+            and not env.get("STATEMENT_DIR") and not env.get("INBOX_DIR")):
+        return {"_skip_model": "1", "_metin": "Banka ekstresi veya fatura kaynağı bağlı değil. "
+                "Bu ay aboneliklerimi listele dersen yalnız elle eklediğin kayıtları gösterebilirim."}
     sample = [name for name, key in (("ekstre", "STATEMENT_DIR"), ("fatura", "INBOX_DIR")) if not env.get(key)]
     folder = Path(env.get("STATEMENT_DIR") or REPO_ROOT / "examples" / "statement")
     if not folder.is_dir():
