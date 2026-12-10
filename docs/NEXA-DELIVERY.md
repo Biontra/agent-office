@@ -52,3 +52,29 @@ successfully; a peer installation on a separate computer remains unverified.
   read-only access from the Mac CLI, but normal chat integration timed out
   and is not part of this verified revision. No live mailbox or calendar
   write is demonstrated here.
+
+## Presentation pass: 10 specialists, separate from the stress test
+
+Keep the stress test focused on the secretary, planner, and video editor.
+For the presentation, rehearse the following on **one pinned build**. The
+table is an inventory of prior Mac evidence, not a claim that all ten passed
+on the same live release. Fixture examples must be labeled as such.
+
+| Specialist | Prior visible output | Same-build check still needed |
+| --- | --- | --- |
+| Planner | Shortened a 45-minute history plan to 30 minutes after a colloquial correction | Same course and exact total; do not imply a real calendar write |
+| Video editor | Four-second clip became a two-second MP4 after approval | Verify output plays and source is preserved |
+| Physics partner | Asked a counter-question about an observation instead of restating the claim | A follow-up retains context; an unrelated request leaves the session |
+| 3D explainer | Openable HTML returned after changing subject from physics | Open the actual scene from chat, not a filesystem path |
+| Recording notes | Whisper transcription and an opened Markdown note contained F=m·a | Use an authorized recording; verify a wrong filename does not select another recording |
+| Course librarian | Located the chain rule on page 2 of an example lecture note | Verify against the file that is actually mounted |
+| Week tracker | Reported two dates from the example week task sheet | Check both against the chosen task sheet and ask a date follow-up |
+| Project watch | Returned the actual branch, commit subject and three dirty files in a test repo | Configure that repo explicitly; compare with Git |
+| Subscriptions | Returned the last payment from an example statement and said the list price was unknown | Use a known document, not an inferred price |
+| Inbox | Read an example deadline and excluded suspicious mail; no mail sent | Example EML output is not live Gmail. Live mail has not passed in normal chat |
+
+Neither “quota unavailable” nor a correct arithmetic reply without a recorded
+quality-gate invocation is a substitute for an end-to-end specialist result.
+If a specialist cannot be demonstrated on the pinned build, do not count it.
+A fallback delivery-file checker would need to inspect actual artifacts and
+return usable findings before it can be counted; it is not implemented here.
