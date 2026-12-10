@@ -14,7 +14,7 @@
 
 <p align="center">
   <a href="#quickstart">Quickstart</a> · <a href="docs/architecture.md">Architecture</a> ·
-  <a href="#agents">Agents</a> · <a href="#cost">Cost</a> · <a href="docs/architecture.md#adding-an-agent">Add an agent</a>
+  <a href="docs/NEXA-DELIVERY.md">Week 6 evidence</a> · <a href="#agents">Agents</a> · <a href="#cost">Cost</a> · <a href="docs/architecture.md#adding-an-agent">Add an agent</a>
 </p>
 
 <p align="center">
@@ -36,13 +36,14 @@ cp .env.example .env   # add any free keys you have; missing providers are skipp
 make up                # chat: http://localhost:8765 • admin: http://localhost:8765/panel
 ```
 
-With no keys at all, a local [Ollama](https://ollama.com) is enough. `make test` runs every test offline.
+A browser page can open without model keys; actual model work still needs a working configured provider or a locally installed Ollama model. Use `make up PORT=18765` if the default port is in use. `make test` runs the software suite without opting into live-provider tests.
+For the tested Week 6 branch, restart evidence, and demo privacy rules, see [delivery evidence](docs/NEXA-DELIVERY.md).
 
 ## Highlights
 
 - **The model never decides on irreversible actions.** Code does: send, delete, pay, calendar write, cancel and video cut always go to the [approval queue](docs/architecture.md#one-sentence-step-by-step).
 - **Hidden instructions are caught.** Mails and PDFs are read as untrusted data; `quality-gate` reports instructions hidden in them.
-- **Free by default, local when it matters.** Each agent has a fallback chain; past the monthly cap everything drops to local models; mail and bank statements never leave the machine.
+- **Switchable model chains.** Missing credentials are skipped and a budget cap can select local fallbacks. Keep personal mail, bank statements, and recordings out of this demo profile; use only examples or explicitly configure the relevant specialist and its fallbacks for local processing.
 - **Every call is traceable.** Agent, model, tokens, seconds and cost per call, without storing the content.
 - **Reachable over MCP.** The office uses MCP servers and is one itself ([mcp/README.md](mcp/README.md)).
 
@@ -89,4 +90,4 @@ Hard cap `budget_usd_month: 5` in [office.yaml](office.yaml). The limits are the
 
 ## Status
 
-Tested end to end with stub models ([tests/test_demo_chain.py](tests/test_demo_chain.py)). A full run with real models is not verified yet. MIT License.
+The README GIF uses stub models. The [Week 6 evidence](docs/NEXA-DELIVERY.md) separates fresh-start and live Mac checks from the still-pending full three-model benchmark. The local Gemini-only convenience profile is not the assignment's multi-provider measurement. Do not record a demo with personal mail or calendar data. MIT License.

@@ -1,0 +1,36 @@
+name: NEXA repository checks
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  offline-checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      OFFICE_SCHEDULER: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: "3.12"
+          version: latest-known
+          require-checksums: true
+          enable-cache: false
+      - run: uv sync --locked
+      - name: Offline mock and dataset checks
+        run: uv run --locked pytest -q tests/test_demo_chain.py tests/test_eval_tasks.py tests/test_tasks_file.py tests/test_google_readonly_chat.py tests/test_fizik_komutu.py
+      - name: Gitleaks (no secret values in logs)
+        run: |
+          docker run --rm \
+            -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo \
+            -v "$GITHUB_WORKSPACE:/repo:ro" \
+            ghcr.io/gitleaks/gitleaks@sha256:b109bc5f8f76a38196a3e413704fc5b9e3c32360bce4e4b603bd6f45b3721dbb \
+            git --redact /repo

@@ -1,7 +1,9 @@
 .PHONY: up test once
 
+PORT ?= 8765
+
 up:
-	uv run uvicorn ui.app:app --port 8765
+	uv run --locked uvicorn ui.app:app --port $(PORT)
 
 test:
 	uv run pytest -q

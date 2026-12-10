@@ -2,7 +2,11 @@
 
 Every line cites a number from [EVAL.md](EVAL.md). A line with no number is marked **untested**.
 
-Constraints: the office runs on free tiers (Groq, Gemini, OpenRouter `:free`, Cohere, Cloudflare) and local Ollama models. Local models need at least 8 GB of free disk, otherwise they are not run. Mail and subscription data (`sensitive: true`: inbox, subscriptions) may only go to local models.
+Historical measurement caveat: the rows below describe the earlier test
+configuration, not the current agent YAML or the personal Mac runtime. For
+private sources, explicitly use a local-only specialist or a direct local
+reader. The shared and default cloud configurations must be tested with
+examples only. Local model storage needs depend on the selected weights.
 
 Caveat for all rows: each agent was measured on its own 10 tasks, so these are not head-to-head model comparisons.
 

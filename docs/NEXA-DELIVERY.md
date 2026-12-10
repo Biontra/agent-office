@@ -1,80 +1,70 @@
-# NEXA Week 6 — delivery evidence
+# NEXA Week 6 delivery
 
-## Reproduce the verified desktop candidate
+**Delivery:** Friday, 11 December 2026, 18:00 Türkiye time. **Presentation:**
+Sunday, 13 December, 19:00. The final form is a separate submission step.
 
-Use the tested revision, not the default branch. No private configuration or
-account data is included or needed to open the interface.
+## Reproduce the review branch
 
-```sh
-git clone https://github.com/Biontra/agent-office.git
-cd agent-office
-git checkout b4f3b678d0ac4254aed6e850192c606c449b9d5a
-cp .env.example .env
-make up
-```
+1. Install Python 3.12+, uv, and Git. Node is required to validate 3D scenes;
+   FFmpeg/FFprobe are required for video edits. Whisper is optional.
+2. Clone the review branch and use only example data for the demo:
 
-Open `http://127.0.0.1:8765/sohbet`. A configured model is needed for
-open-ended conversation. A loaded UI is not evidence of a live model or
-working Google accounts. A fresh checkout on the developer's Mac launched
-successfully; a peer installation on a separate computer remains unverified.
+    git clone -b fix/agent-office-chat-acceptance https://github.com/Biontra/agent-office.git
+    cd agent-office
+    cp .env.example .env
+    OFFICE_SCHEDULER=0 make up
 
-## What to demonstrate
+3. Open http://127.0.0.1:8765/sohbet. If that port is occupied, use
+   OFFICE_SCHEDULER=0 make up PORT=18765 and open that port instead.
+   For open-ended tasks, configure a working model on this computer. Merely
+   opening the page is not evidence that a model, Google account, or MCP is connected.
 
-1. Ask for a 45-minute history study plan, then say you only have half an
-   hour. Show that the subject stays history and the plan totals 30 minutes.
-2. Attach a short video, request a two-second cut, and approve the draft.
-   Open the resulting MP4 from the chat; the original is unchanged.
-3. From a physics discussion, switch to a request for a rotating 3D cube.
-   Show the scene link opens and that the conversation did not stay trapped
-   in the physics agent. This was verified in fresh Chrome with Gemini
-   Neon through an isolated Mac test adapter, not the default deployment.
-4. Optional: an example FENS111 recording yielded a downloadable lesson note
-   through local Whisper and Gemini Neon. Do not describe example sources
-   as the user's real records.
+Do not copy another person's environment file, browser session, or private
+database. The Mac named Google account and the optional single-provider Gemini
+profile are personal deployment settings, not part of the clone or the NEXA
+provider benchmark. Do not set the shared Gemini override for multi-provider
+measurement. Use the examples and synthetic data for tests or recordings.
 
-## What the evidence does and does not establish
+A fresh staged snapshot opened the chat in 11 seconds on the build Mac with
+dependencies cached and no personal credentials copied. This is a same-Mac
+check, not a measured peer cold installation.
 
-- The repository defines 12 specialists and a secretary. Presence in the
-  repository is not the same as successful end-to-end execution.
-- The exact desktop revision returned **3,370 passed, 11 skipped, 3 deselected**
-  in the software regression suite. This is not the secretary benchmark.
-- [The candidate input set](SENTETIK-TEST-SETI.md) contains 300 synthetic
-  prompts and 31 spares. [EVAL.md](EVAL.md) describes an older specialist
-  evaluation. Task 05 calls for a 300+ task set and comparing the secretary on
-  the same tasks and settings across at least three models: free, low-cost
-  and local. The input dataset is not evidence of any completed run.
-- Record and verify separately before claiming completion: the author's 40
-  prompts, manual review of the required synthetic prompts, measured secretary comparison
-  across three models and the Week 5 fine-tuned model comparison in Task 04, a
-  peer clean installation (include actual MCP connections versus fallback),
-  the demo video, and the submission receipt.
-- The public GIF uses stubs. The private Google authorization check proved
-  read-only access from the Mac CLI, but normal chat integration timed out
-  and is not part of this verified revision. No live mailbox or calendar
-  write is demonstrated here.
+## Rubric and evidence
 
-## Presentation pass: 10 specialists, separate from the stress test
-
-Keep the stress test focused on the secretary, planner, and video editor.
-For the presentation, rehearse the following on **one pinned build**. The
-table is an inventory of prior Mac evidence, not a claim that all ten passed
-on the same live release. Fixture examples must be labeled as such.
-
-| Specialist | Prior visible output | Same-build check still needed |
+| Task | Available evidence | Not yet verified / incomplete |
 | --- | --- | --- |
-| Planner | Shortened a 45-minute history plan to 30 minutes after a colloquial correction | Same course and exact total; do not imply a real calendar write |
-| Video editor | Four-second clip became a two-second MP4 after approval | Verify output plays and source is preserved |
-| Physics partner | Asked a counter-question about an observation instead of restating the claim | A follow-up retains context; an unrelated request leaves the session |
-| 3D explainer | Openable HTML returned after changing subject from physics | Open the actual scene from chat, not a filesystem path |
-| Recording notes | Whisper transcription and an opened Markdown note contained F=m·a | Use an authorized recording; verify a wrong filename does not select another recording |
-| Course librarian | Located the chain rule on page 2 of an example lecture note | Verify against the file that is actually mounted |
-| Week tracker | Reported two dates from the example week task sheet | Check both against the chosen task sheet and ask a date follow-up |
-| Project watch | Returned the actual branch, commit subject and three dirty files in a test repo | Configure that repo explicitly; compare with Git |
-| Subscriptions | Returned the last payment from an example statement and said the list price was unknown | Use a known document, not an inferred price |
-| Inbox | Read an example deadline and excluded suspicious mail; no mail sent | Example EML output is not live Gmail. Live mail has not passed in normal chat |
+| 1 — local architecture | Secretary and 12 configured specialist cards; 10 distinct primary model IDs across five providers. Counting the Ollama fallback gives 11 configured IDs across six providers. Local web entry and keys template. | The count is configuration, not proof all providers respond; Ollama is a fallback rather than a distinct primary in this revision. The one-Gemini Mac profile does not meet the diversity measurement. |
+| 2 — specialists and triggers | 12 agent cards and 12 agents with configured triggers; 11 enabled on the private Mac (quota watcher disabled there). [Specialist checks](ACTIVE-AGENT-CHECK.md) are scoped to actual inputs tested. | No claim that every configured trigger or live integration fired end to end. The private Mac chat cannot upload recordings. |
+| 3 — MCP, skills and memory | Three skill files, SQLite, approvals, traces, and the Office MCP server. Filesystem and read-only calendar responded to actual tool calls on the build Mac. | Fetch was not installed in that environment; a fallback is not a third verified MCP server. A reader should record each live call during peer setup. |
+| 4 — model guide | [Historical comparison](MODEL_GUIDE.md) has per-agent pilot results and limits. | Three matched models per job, all four metrics, and a same-run comparison including the Week 5 fine-tune are not established. |
+| 5 — stress evaluation | 300 synthetic task rows plus 31 synthetic spares; tests validate dataset structure and exercise the evaluation code. | The committed main set has zero rows labeled human and zero marked reviewed. The author's 40 and the human review of at least 20% of synthetic items must be real, not relabeled. No complete matched free / low-cost / local secretary run or equivalent results CSV. |
+| 6 — reproducibility and demo | English README, license, ignore rules, a 43.7-second stub-model GIF, and an offline mock / Gitleaks CI workflow. | A peer must install on a separate computer and record time, blockers, and live MCP results. The portfolio entry and the separate three-minute, three-to-four-agent demonstration video are unverified. CI is not marked green until GitHub reports a result. |
+| 7 — reading | [Reviewable Turkish form draft](NEXA-FORM-DRAFT.md), with the original articles and links to this implementation. | The author should review the draft and transfer the answers to the form; writing the draft is not submission. |
+| 8 — commits and form | Git history has at least six commits across more than three dates, starting 6 December. | Some commits are outside the recommended hours; do not claim otherwise. A submission receipt has not been verified. |
 
-Neither “quota unavailable” nor a correct arithmetic reply without a recorded
-quality-gate invocation is a substitute for an end-to-end specialist result.
-If a specialist cannot be demonstrated on the pinned build, do not count it.
-A fallback delivery-file checker would need to inspect actual artifacts and
-return usable findings before it can be counted; it is not implemented here.
+## Restart and privacy checks
+
+The running Mac service was stopped and restarted; the process changed, the
+chat page answered again, read-only Calendar and Gmail worked without a new
+sign-in, and an existing test MP4's bytes were unchanged. A subscription
+preview still returned without recording a transaction. That demonstrates
+an application restart on the same Mac, not a Mac reboot or a peer setup.
+Private read results are not stored in the conversation log, and nothing
+here promises that open chat bubbles or unsent drafts survive reloading
+or closing a browser tab. Keep the artifact links separately if needed.
+
+## Rehearse before recording
+
+- Use a clean clone with only the example files. In the existing synthetic
+  chain test, one request routes to several specialists and creates approvals;
+  check which provider ran in the trace and label a mock as a mock.
+- To show a verified local write workflow without touching private data, attach
+  a public or sample video, say which range to remove, approve the proposed
+  cut, and play the resulting MP4. The source is not changed. This is not
+  automatic visual highlight selection.
+- Open the physics partner with a natural question-only request and then a
+  follow-up; it should give one counter-question per turn, not the solution.
+  For 3D, open the generated scene and check labels in a narrow window.
+- Before recording the graded three-minute demo, rehearse one actual request
+  that completes with three or four specialists and no unexplained failures.
+  Do not substitute a montage of independent checks for that requirement.

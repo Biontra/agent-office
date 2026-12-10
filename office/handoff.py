@@ -32,7 +32,10 @@ def command_rest(sentence: str) -> str | None:
     text = sentence.lstrip()
     explicit = re.match(r"fizik (?:d[üu][şs][üu]nme )?partneri\s*[:,]\s*", text, re.I)
     if explicit:
-        return text[explicit.end():].strip()
+        rest = text[explicit.end():].strip()
+        if re.fullmatch(r"(?:selam|merhaba|naber|nasilsin)[!.?]*", _ascii(rest)):
+            return None
+        return rest
     natural = re.match(r"fizik\s+(?:d[üu][şs][üu]nme\s+)?partneri(?:\s+|$)", text, re.I)
     if natural:
         rest = text[natural.end():].strip()
