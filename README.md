@@ -1,12 +1,21 @@
-# Agent Office
+<p align="center">
+  <img src="docs/media/readme-cover.svg" alt="Agent Office: One chat. A team behind it. Illustration of a video-edit result in the Turkish chat." width="960">
+</p>
 
-A local, Turkish-language work assistant. Give the secretary a request in
-one chat. It can answer directly, ask for a missing detail, or route the
-request through specialist agents. Supported actions that change something
-go through an approval screen rather than happening from model text alone.
+<h1 align="center">Agent Office</h1>
+<p align="center">A single chat for work that takes more than a reply.</p>
+<p align="center">
+  <a href="#quickstart"><strong>Run locally</strong></a> ·
+  <a href="#what-to-try">Try a task</a> ·
+  <a href="#watch-the-demo">Watch demo</a> ·
+  <a href="docs/NEXA-DELIVERY.md">NEXA Week 6</a>
+</p>
 
-[Quickstart](#quickstart) · [Agents](#agents) · [Models and cost](#models-and-cost) ·
-[MCP](mcp/README.md) · [NEXA Week 6 evidence](docs/NEXA-DELIVERY.md)
+The secretary handles everyday conversation and sends work to the right specialist.
+Results come back in the same chat. Supported changes, such as rendering an edited
+video, show what will happen and wait for your approval.
+
+---
 
 ## Quickstart
 
@@ -28,6 +37,9 @@ that port. Press **Ctrl+C** to stop the foreground server; repeat the
 command to reopen it. The clean checkout does not carry over open chat
 bubbles, local account authorizations or data from another machine.
 
+<details>
+<summary><strong>Model setup, media dependencies, and privacy</strong></summary>
+
 - **No model key:** the UI can start; open-ended specialist jobs still
   need at least one working remote or local model.
 - **Ollama:** start it locally and install the configured fallback
@@ -41,28 +53,45 @@ bubbles, local account authorizations or data from another machine.
   To handle private sources, configure a genuinely local chain or a
   local reader that keeps the data out of model prompts.
 
+</details>
+
 ## What to try
 
-| Request | What to expect |
-| --- | --- |
-| \`fizik partneri iddiamı sınamak için tek soru sor cevabı verme\` | An explicit Socratic handoff presents one question, not a solution. Continue with a follow-up without repeating the command. |
-| Attach a sample video and ask: \`2 ile 4 saniye arasını kes, orijinale dokunma\` | Check the proposed range, approve, then open the new MP4. The source stays unchanged. Visual highlight selection is not automatic. |
-| \`yakın ve uzak yıldızla paralaksı 3 boyutlu sahne olarak göster\` | With a working model, the chat can return a browser-rendered scene. Open the scene rather than treating a file path or a status message as a result. |
+**01 · Edit a clip.** Attach a sample video and ask:<br>
+`2 ile 4 saniye arasını kes, orijinale dokunma`<br>
+Check the proposed range, approve it, then open the new MP4. The source
+stays unchanged. The editor does not pick highlights automatically.
+
+**02 · Practice explaining physics.** Ask:<br>
+`fizik partneri iddiamı sınamak için tek soru sor cevabı verme`<br>
+You get one question instead of a solution. Continue without repeating the request.
+
+**03 · Open a 3D explanation.** Ask:<br>
+`yakın ve uzak yıldızla paralaksı 3 boyutlu sahne olarak göster`<br>
+With a working model, the answer can include a Three.js scene you can open in your browser.
+
+## Watch the demo
+
+<details>
+<summary><strong>Play the 44-second interface walkthrough</strong></summary>
 
 <p align="center">
   <img src="docs/media/demo.gif" width="760" alt="A synthetic example flows through the secretary, specialist responses, a quality warning, approvals and the trace panel">
-  <br><sub>43.7-second demonstration with synthetic data and stub models. The UI and approval flow are real; this GIF is not the graded three-minute live-model demo.</sub>
+  <br><sub>Synthetic data and stub models. The GIF shows the interface and approval flow, not the graded three-minute live-model demo.</sub>
 </p>
+
+</details>
 
 ## How it works
 
 ~~~mermaid
 flowchart TD
-    U[One local conversation] --> S[Secretary: answer, ask, or route]
-    S --> A[Specialists: tools, skills, and data]
+    U[One local conversation] --> S[Secretary]
+    S -->|Tool needed| A[Specialists and tools]
+    S -->|Reply or clarification| R[Back to the chat]
     A --> G[Policy and quality checks]
-    G --> R[Answer or artifact in the chat]
-    G --> Q[Human approval for supported changes]
+    G -->|Result| R
+    G -->|Action needs approval| Q[Human approval]
     Q --> R
     S --> T[SQLite preferences and per-call traces]
 ~~~
@@ -76,9 +105,12 @@ flowchart TD
 
 The repository defines **12 specialists and one secretary**. The default
 chains specify **11 distinct model IDs across six providers** when fallbacks,
-including local Ollama, are counted. That is a configuration inventory, not
-a connectivity or benchmark claim. The private Mac review used a separate
-Gemini profile; it does not establish the multi-provider rubric.
+including local Ollama, are counted. These counts describe configuration only;
+they do not verify connectivity or performance. The private Mac review used a
+separate Gemini profile; it does not establish the multi-provider rubric.
+
+<details>
+<summary><strong>See every agent and its model chain</strong></summary>
 
 | Agent | Job | Configured primary | First configured fallback |
 | --- | --- | --- | --- |
@@ -99,6 +131,8 @@ Gemini profile; it does not establish the multi-provider rubric.
 All entries above also have a configured local Ollama fallback. The exact
 model identifiers and fallback order are in [office.yaml](office.yaml) and
 [agents/](agents/). Available deployments vary with credentials and quotas.
+
+</details>
 
 ## Models and cost
 
