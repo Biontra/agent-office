@@ -1,93 +1,134 @@
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/media/logo-dark.svg">
-    <img src="docs/media/logo-light.svg" width="88" alt="agent-office logo: one secretary desk above twelve desks">
-  </picture>
-</p>
+# Agent Office
 
-<h1 align="center">agent-office</h1>
+A local, Turkish-language work assistant. Give the secretary a request in
+one chat. It can answer directly, ask for a missing detail, or route the
+request through specialist agents. Supported actions that change something
+go through an approval screen rather than happening from model text alone.
 
-<p align="center">
-  You write one sentence. A secretary splits it, twelve specialist agents do the work on free models,
-  and anything that sends, deletes, pays or writes to your calendar waits in a queue for your click.
-</p>
-
-<p align="center">
-  <a href="#quickstart">Quickstart</a> · <a href="docs/architecture.md">Architecture</a> ·
-  <a href="docs/NEXA-DELIVERY.md">Week 6 evidence</a> · <a href="#agents">Agents</a> · <a href="#cost">Cost</a> · <a href="docs/architecture.md#adding-an-agent">Add an agent</a>
-</p>
-
-<p align="center">
-  <img src="docs/media/demo.gif" width="760" alt="Typing one sentence into the panel; the secretary routes it to five agents, the quality gate flags a hidden instruction in a mail, calendar writes and a mail draft wait for approval, the mail is rejected, the trace lists every model call">
-  <br><sub>One sentence, five agents, 15 actions held for approval, one rejected. Recorded with stub models and no keys: the routing, guard, approval queue and trace are the real code.</sub>
-</p>
-
-| 🧑‍💼 [**12+1**](agents/) | 🧠 [**13**](#agents) | 🆓 [**6**](#cost) | ✅ [**329**](tests/) |
-|:---:|:---:|:---:|:---:|
-| agents | models | free providers | tests |
+[Quickstart](#quickstart) · [Agents](#agents) · [Models and cost](#models-and-cost) ·
+[MCP](mcp/README.md) · [NEXA Week 6 evidence](docs/NEXA-DELIVERY.md)
 
 ## Quickstart
 
-Needs [uv](https://docs.astral.sh/uv/) and Python 3.12+. **No paid key is needed.**
+You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
+The review branch starts with synthetic examples; it does not need access
+to the author's Google account, files, or local database.
 
-```bash
-git clone https://github.com/Biontra/agent-office && cd agent-office
-cp .env.example .env   # add any free keys you have; missing providers are skipped
-make up                # chat: http://localhost:8765 • admin: http://localhost:8765/panel
-```
+~~~sh
+git clone --branch fix/agent-office-chat-acceptance https://github.com/Biontra/agent-office.git
+cd agent-office
+cp .env.example .env
+OFFICE_SCHEDULER=0 make up
+~~~
 
-A browser page can open without model keys; actual model work still needs a working configured provider or a locally installed Ollama model. Use `make up PORT=18765` if the default port is in use. `make test` runs the software suite without opting into live-provider tests.
-For the tested Week 6 branch, restart evidence, and demo privacy rules, see [delivery evidence](docs/NEXA-DELIVERY.md).
+Open [chat](http://127.0.0.1:8765/sohbet) on the same computer.
+[Management](http://127.0.0.1:8765/panel) shows traces and approvals.
+If the port is busy, run \`OFFICE_SCHEDULER=0 make up PORT=18765\` and use
+that port. Press **Ctrl+C** to stop the foreground server; repeat the
+command to reopen it. The clean checkout does not carry over open chat
+bubbles, local account authorizations or data from another machine.
 
-## Highlights
+- **No model key:** the UI can start; open-ended specialist jobs still
+  need at least one working remote or local model.
+- **Ollama:** start it locally and install the configured fallback
+  \`qwen3:8b\`, or set a model you already have in the relevant YAML.
+  A supported no-paid-key route does not mean all external services are free.
+- **Media and integrations:** install FFmpeg/FFprobe for video editing,
+  Node.js for 3D checks, and Whisper only if you want local audio
+  transcription. See [MCP setup](mcp/README.md) for optional adapters.
+- **Privacy:** use only the examples when testing a cloud model.
+  Do not copy real mailbox, bank, recording or calendar data into demos.
+  To handle private sources, configure a genuinely local chain or a
+  local reader that keeps the data out of model prompts.
 
-- **The model never decides on irreversible actions.** Code does: send, delete, pay, calendar write, cancel and video cut always go to the [approval queue](docs/architecture.md#one-sentence-step-by-step).
-- **Hidden instructions are caught.** Mails and PDFs are read as untrusted data; `quality-gate` reports instructions hidden in them.
-- **Switchable model chains.** Missing credentials are skipped and a budget cap can select local fallbacks. Keep personal mail, bank statements, and recordings out of this demo profile; use only examples or explicitly configure the relevant specialist and its fallbacks for local processing.
-- **Every call is traceable.** Agent, model, tokens, seconds and cost per call, without storing the content.
-- **Reachable over MCP.** The office uses MCP servers and is one itself ([mcp/README.md](mcp/README.md)).
+## What to try
+
+| Request | What to expect |
+| --- | --- |
+| \`fizik partneri iddiamı sınamak için tek soru sor cevabı verme\` | An explicit Socratic handoff presents one question, not a solution. Continue with a follow-up without repeating the command. |
+| Attach a sample video and ask: \`2 ile 4 saniye arasını kes, orijinale dokunma\` | Check the proposed range, approve, then open the new MP4. The source stays unchanged. Visual highlight selection is not automatic. |
+| \`yakın ve uzak yıldızla paralaksı 3 boyutlu sahne olarak göster\` | With a working model, the chat can return a browser-rendered scene. Open the scene rather than treating a file path or a status message as a result. |
+
+<p align="center">
+  <img src="docs/media/demo.gif" width="760" alt="A synthetic example flows through the secretary, specialist responses, a quality warning, approvals and the trace panel">
+  <br><sub>43.7-second demonstration with synthetic data and stub models. The UI and approval flow are real; this GIF is not the graded three-minute live-model demo.</sub>
+</p>
 
 ## How it works
 
-```mermaid
+~~~mermaid
 flowchart TD
-  you([You: one sentence]) --> sec[Secretary<br>routes and merges]
-  sec --> a1[week-tracker] & a2[planner] & a3[inbox] & a4[... 9 more]
-  a1 & a2 & a3 & a4 --> guard{{Guard}}
-  guard -- read-only --> qg[quality-gate] --> you
-  guard -- send / delete / pay / calendar / cut --> q[(Approval queue)] --> you
-```
+    U[One local conversation] --> S[Secretary: answer, ask, or route]
+    S --> A[Specialists: tools, skills, and data]
+    A --> G[Policy and quality checks]
+    G --> R[Answer or artifact in the chat]
+    G --> Q[Human approval for supported changes]
+    Q --> R
+    S --> T[SQLite preferences and per-call traces]
+~~~
+
+- [Architecture](docs/architecture.md): routing, approval queue and adding an agent.
+- [MCP adapters and server](mcp/README.md): filesystem, web fetch, calendar, and how another client can call the Office. An unavailable adapter is not a successful MCP call.
+- [Skills](skills/): three \`SKILL.md\` files, including weekly reporting, email style and Socratic questioning.
+- [Agent comparison](docs/AGENTS_COMPARISON.md) and [individual cards](docs/agents/): responsibilities, triggers, tools and examples.
 
 ## Agents
 
-| Agent | Does | Model | Free fallback |
-|---|---|---|---|
-| secretary | splits the sentence, merges answers | groq/gpt-oss-120b | gemini-3.6-flash → ollama/qwen3:8b |
-| week-tracker | weekly task PDF: deadlines, commit rules | gemini-3.6-flash | groq/gpt-oss-120b → ollama/qwen3:8b |
-| project-watch | uncommitted work and open PRs across repos | groq/gpt-oss-120b | gemini-3.6-flash → ollama/qwen3:8b |
-| planner | study blocks around classes and exams | openrouter/nemotron-3-ultra:free | groq → ollama/qwen3:8b |
-| inbox | prioritises mail, drafts replies, never sends | gemini-3.5-flash (cloud, Kaan decision 9 Dec) | gemini-3.6-flash → ollama/qwen3:8b |
-| subscriptions | renewals from statements, never pays | gemini-3.5-flash (cloud, Kaan decision 9 Dec) | gemini-3.6-flash → ollama/qwen3:8b |
-| course-librarian | answers from course notes with file and page | cohere/command-r-08-2024 | gemini-3.6-flash → ollama/qwen3:8b |
-| physics-partner | questions your physics idea, never answers it | gemini-3.5-flash | groq → ollama/qwen3:8b |
-| recording-notes | lecture transcript (local Whisper) to notes | cloudflare/llama-3.3-70b | gemini-3.6-flash → ollama/qwen3:8b |
-| video-editor | finds silences and filler words to cut | openrouter/nemotron-3.5-super-vl:free | gemini-3.6-flash → ollama/qwen3:8b |
-| threejs-explainer | turns a topic into a vertical Three.js scene | openrouter/nemotron-3.5-lightning:free | gemini-3.6-flash → ollama/qwen3:8b |
-| quota-watch | free-tier quotas and budget, warns at 80% | cohere/command-a-plus-05-2026 | gemini-3.6-flash → ollama/qwen3:8b |
-| quality-gate | checks every output before it reaches you | cohere/command-a-reasoning-08-2025 | gemini-3.6-flash → ollama/qwen3:8b |
+The repository defines **12 specialists and one secretary**. The default
+chains specify **11 distinct model IDs across six providers** when fallbacks,
+including local Ollama, are counted. That is a configuration inventory, not
+a connectivity or benchmark claim. The private Mac review used a separate
+Gemini profile; it does not establish the multi-provider rubric.
 
-One card per agent in [docs/agents/](docs/agents/). Prompts and the panel are in Turkish.
+| Agent | Job | Configured primary | First configured fallback |
+| --- | --- | --- | --- |
+| Secretary | Routes requests and combines results | Groq GPT-OSS 120B | Gemini 3.6 Flash |
+| Week tracker | Extracts task dates and rules from the weekly sheet | Gemini 3.6 Flash | Groq GPT-OSS 120B |
+| Project watch | Reports Git changes and PR context | Groq GPT-OSS 120B | Gemini 3.6 Flash |
+| Planner | Plans study time around the calendar | OpenRouter Nemotron 3 Ultra \`:free\` | Groq GPT-OSS 120B |
+| Inbox | Ranks email and drafts replies | Gemini 3.5 Flash | Gemini 3.6 Flash |
+| Subscriptions | Reviews expenses and renewals from available records | Gemini 3.5 Flash | Gemini 3.6 Flash |
+| Course librarian | Locates notes with file and page references | Cohere Command R | Gemini 3.6 Flash |
+| Physics partner | Tests the user's reasoning with counter-questions | Gemini 3.5 Flash | Groq GPT-OSS 120B |
+| Recording notes | Turns a configured recording into transcript-based notes | Cloudflare Llama 3.3 70B | Gemini 3.6 Flash |
+| Video editor | Proposes cuts and renders a new clip after approval | OpenRouter Nemotron 3.5 Super VL \`:free\` | Gemini 3.6 Flash |
+| 3D explainer | Builds browser-openable Three.js explanations | OpenRouter Nemotron 3.5 Lightning \`:free\` | Gemini 3.6 Flash |
+| Quota watch | Reports usage against configured limits | Cohere Command A Plus | Gemini 3.6 Flash |
+| Quality gate | Checks outputs for unsupported claims and suspicious source text | Cohere Command A Reasoning | Gemini 3.6 Flash |
 
-## Cost
+All entries above also have a configured local Ollama fallback. The exact
+model identifiers and fallback order are in [office.yaml](office.yaml) and
+[agents/](agents/). Available deployments vary with credentials and quotas.
 
-| Provider | Free limit the office keeps to | Cost |
-|---|---|---|
-| Groq · Gemini · OpenRouter `:free` | 1,000 · 250 · 50 requests / day | $0 |
-| Cloudflare Workers AI · Cohere | 300 / day · 1,000 / month | $0 |
-| Ollama (local) | none | $0 |
+## Models and cost
 
-Hard cap `budget_usd_month: 5` in [office.yaml](office.yaml). The limits are the office's own guard values, not checked against provider pages.
+| Mode | Cost notes |
+| --- | --- |
+| Synthetic CI / stub demo | No model API calls or model API charges |
+| Local Ollama | No per-call API charge; runs on your hardware |
+| Cloud free tier | May have quotas or eligibility limits; use only synthetic data and verify your provider's terms |
+| Cloud paid key | Provider billing applies; Office has a configurable monthly budget default of USD 5 |
 
-## Status
+The budget and request counters in [office.yaml](office.yaml) are application
+limits, not a provider billing guarantee. [Model guide](docs/MODEL_GUIDE.md)
+and [evaluation notes](docs/EVAL.md) explain what earlier measurements do and
+do not support.
 
-The README GIF uses stub models. The [Week 6 evidence](docs/NEXA-DELIVERY.md) separates fresh-start and live Mac checks from the still-pending full three-model benchmark. The local Gemini-only convenience profile is not the assignment's multi-provider measurement. Do not record a demo with personal mail or calendar data. MIT License.
+## Testing and delivery status
+
+~~~sh
+make test
+~~~
+
+GitHub CI runs offline mock and dataset checks plus a redacted Gitleaks
+scan. The software run on [16d3f57](https://github.com/Biontra/agent-office/commit/16d3f57)
+recorded **3,411 passed, 12 skipped and 3 deselected**. That is not the
+three-model assignment benchmark.
+
+The [delivery checklist](docs/NEXA-DELIVERY.md) separates reproducible
+checks from open requirements: author-written tasks and human review,
+matched multi-model results, a separate peer installation and the
+three-minute video. The [form field guide](docs/NEXA-FORM-DRAFT.md) maps
+the actual submission form to repository links. No submission is implied.
+
+[MIT License](LICENSE).

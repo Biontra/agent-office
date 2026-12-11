@@ -3,6 +3,23 @@
 Bu taslağı gönderimden önce kendi gözlemlerine göre kontrol et. Doğrulanmamış
 ölçümleri, insan değerlendirmesini ve teslimi tamamlandı diye işaretleme.
 
+[Asıl Hafta 6 teslim formu](https://forms.gle/UCVg5MwHcVcDzxBZA). Alttaki
+metinler gönderilmedi.
+
+## Formdaki alanlara hangi link girilir?
+
+| Form alanı | Uygun kanıt |
+| --- | --- |
+| Task 1 · Repo Linki | [İnceleme dalındaki repo](https://github.com/Biontra/agent-office/tree/fix/agent-office-chat-acceptance) |
+| Task 1 · Ajanların karşılaştırma dokümanı | [Ajan karşılaştırması](AGENTS_COMPARISON.md) |
+| Task 2 · Ajanlar ne yapıyor / farkı ne? | [Ajan kartları](agents/) |
+| Task 4 · Model benchmark dokümanı | [Model rehberi](MODEL_GUIDE.md). Eski pilot sonuç; üç model kıyası tamamlandı diye yazma. |
+| Task 5 · Promptlar ve sonuçlar | [Test klasörü](../tests/). Promptlar mevcut; istenen tam sonuç CSV’si yok. |
+| Task 6 · Tek seçim | **Readme ingilizce** en net doğrulanan seçenek. Akran kurulumunu veya üç dakikalık demoyu tamamlandı diye seçme. |
+
+Ad soyadı, çalışma saatlerini ve kişisel değerlendirmeyi kendin doğrula.
+Task 8 için saat kaydı yoksa tahmin uydurma.
+
 ## 1 · Mimari
 
 Agent Office yerelde çalışan bir sohbet ekranıyla başlıyor. Sekreter gelen
