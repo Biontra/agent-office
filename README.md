@@ -162,7 +162,6 @@ three-model assignment benchmark.
 The [delivery checklist](docs/NEXA-DELIVERY.md) separates reproducible
 checks from open requirements: author-written tasks and human review,
 matched multi-model results, a separate peer installation and the
-three-minute video. The [form field guide](docs/NEXA-FORM-DRAFT.md) maps
-the actual submission form to repository links. No submission is implied.
+three-minute video. No submission is implied.
 
 [MIT License](LICENSE).
