@@ -1,161 +1,108 @@
 <p align="center">
-  <img src="docs/media/readme-cover.svg" alt="Agent Office: One chat. A team behind it. Illustration of a video-edit result in the Turkish chat." width="960">
+  <img src="docs/media/readme-cover.svg" alt="Agent Office. One chat, with a team behind it." width="960">
 </p>
 
 <h1 align="center">Agent Office</h1>
-<p align="center">A single chat for work that takes more than a reply.</p>
+<p align="center">Ask in Turkish. Get a plan, a source, or a finished file back in the same chat.</p>
 <p align="center">
-  <a href="#quickstart"><strong>Run locally</strong></a> ·
-  <a href="#what-to-try">Try a task</a> ·
-  <a href="#interface-demo">Interface demo</a> ·
-  <a href="https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/NEXA-DELIVERY.md">NEXA Week 6</a>
+  <a href="https://agent-office.kaanyunusemre.com/sohbet"><strong>Live review demo</strong></a> ·
+  <a href="#live-workflows">See the output</a> ·
+  <a href="#nexa-week-6">Tasks 1–8</a> ·
+  <a href="#quickstart">Run locally</a>
 </p>
 
-The secretary handles everyday conversation and sends work to the right specialist.
-Results come back in the same chat. Supported changes, such as rendering an edited
-video, show what will happen and wait for your approval.
+One secretary routes requests to specialists for study planning, research in
+course notes, project tracking and media work. It returns results in the same
+conversation. For supported changes, such as cutting a clip, you see the plan
+and approve it before a new file is made.
 
----
+## Live workflows
 
-> The setup and examples below are for the [Week 6 review build](https://github.com/Biontra/agent-office/tree/978f79582ce6d101fc9b836f195ee755c1dba446), which has the newer chat interface. The quickstart checks out that branch explicitly.
+The [live review demo](https://agent-office.kaanyunusemre.com/sohbet) is
+password-protected and runs on the presenter’s Mac, which must be online. It
+offers the two workflows below, not the full desktop office. No personal Gmail
+or Google Calendar account is connected to it.
+
+| Ask in chat | What you get |
+| --- | --- |
+| `yarına fizik quizim var yarım saatim var nasıl çalışayım` → `yok 15 dk olsun` | The same physics plan revised from 30 to 15 minutes. No calendar write. |
+| Upload the [6-second sample](docs/media/sample-input.mp4) → `ilk 2 saniyeyi kes` → approve | A [new 4-second MP4](docs/media/sample-output.mp4). The source is unchanged. |
+
+<p align="center">
+  <img src="docs/media/sample-output.gif" alt="Preview of the actual four-second MP4 returned by the video editor" width="480">
+</p>
+<p align="center"><em>Actual output from the approval-based cut. The source clip was generated for the rehearsal.</em></p>
+
+These are verified workflows, not a single 3–4-agent run. The
+[older panel recording](docs/media/demo.gif) uses synthetic data and stub models.
+
+## NEXA Week 6
+
+Presentation: **13 December 2026, 19:00 Türkiye time**. This index distinguishes
+what to show from what has not been verified.
+
+| Task | What to show | Evidence and scope |
+| --- | --- | --- |
+| **1 · Local office** | A single chat, a secretary, and configurable specialists. | [Architecture](https://github.com/Biontra/agent-office/blob/969a058/docs/architecture.md) · [Model configuration](https://github.com/Biontra/agent-office/blob/969a058/office.yaml). The review branch defines 12 specialist cards; 11 are enabled in the Mac profile. Six providers are represented when fallbacks are counted, not six verified connections. |
+| **2 · Specialists** | Show a specialist’s input and its returned result, then explain one configured trigger. | [Agent cards](https://github.com/Biontra/agent-office/tree/969a058/docs/agents) · [Checks by agent](https://github.com/Biontra/agent-office/blob/969a058/docs/ACTIVE-AGENT-CHECK.md). The checks distinguish normal chat from isolated runs. They do not prove every trigger ran. |
+| **3 · MCP, skills, memory** | Show how a tool supplies evidence, where preferences are stored, and how an approval protects a write. | [MCP setup](https://github.com/Biontra/agent-office/blob/969a058/mcp/README.md) · [Three skills](https://github.com/Biontra/agent-office/tree/969a058/skills). Filesystem and read-only Calendar worked in the build environment; Web Fetch was not verified in that same setup. The office also exposes an MCP server. |
+| **4 · Model choices** | Explain why the model depends on the job; separate configured fallbacks from measured performance. | [Model guide](https://github.com/Biontra/agent-office/blob/969a058/docs/MODEL_GUIDE.md). The complete matched three-model comparison, including the Week 5 fine-tune, was not established. |
+| **5 · Stress tests** | Show the task mix and explain why routing alone does not prove task completion. | [300-task dataset](https://github.com/Biontra/agent-office/blob/969a058/tests/tasks.jsonl) · [Evaluation notes](https://github.com/Biontra/agent-office/blob/969a058/docs/EVAL.md). The committed set is synthetic, with 31 additional synthetic cases. It does not establish 40 human-authored rows, a completed human review, or the full results CSV. |
+| **6 · Reproduce and demo** | Show the quickstart and the actual file from the demo. | [CI](https://github.com/Biontra/agent-office/actions/workflows/nexa-checks.yml) · [Delivery checklist](https://github.com/Biontra/agent-office/blob/969a058/docs/NEXA-DELIVERY.md). A clean setup on the build Mac is not a separate peer installation; the graded three-minute video is not verified. |
+| **7 · Readings** | Explain which steps are fixed in code, which need a specialist, and which skills load only when relevant. | [Architecture](https://github.com/Biontra/agent-office/blob/969a058/docs/architecture.md) · [Skills](https://github.com/Biontra/agent-office/tree/969a058/skills). Individual reading responses are not published here. |
+| **8 · Commits and submission** | Show the repository’s commit history and distinguish it from submitting the form. | [Commit history](https://github.com/Biontra/agent-office/commits/fix/agent-office-chat-acceptance/) · [Delivery checklist](https://github.com/Biontra/agent-office/blob/969a058/docs/NEXA-DELIVERY.md). This README is not a form receipt. |
+
+## Specialists
+
+The secretary is the entry point, not another destination the user has to
+choose. These are the **11 specialists enabled on the Mac**. Availability
+depends on the connected source and model; the hosted demo intentionally
+exposes only study planning and video cutting.
+
+| Area | Specialists and jobs |
+| --- | --- |
+| Study | **Planner** reads schedules and proposes study blocks. **Course librarian** finds sources by file and page. **Physics partner** asks reasoning questions. **Recording notes** summarizes a supplied transcript. |
+| Work | **Inbox** prioritizes mail and drafts replies. **Project watch** reads Git and PR state. **Week tracker** extracts deadlines and remaining work. **Subscriptions** summarizes available records without paying or cancelling. |
+| Media | **Video editor** renders approved cuts to a separate file. **3D explainer** returns browser-openable Three.js scenes; video export is not verified. |
+| Review | **Quality gate** checks for unsupported claims and unsafe instructions in source material. |
 
 ## Quickstart
 
-You need Git, [uv](https://docs.astral.sh/uv/) and Python 3.12 or newer.
-The review branch starts with synthetic examples; it does not need access
-to the author's Google account, files, or local database.
+You need Git, Python 3.12+, and [uv](https://docs.astral.sh/uv/). Use the
+review branch for the chat interface. A fresh checkout starts with example
+data, not the presenter’s accounts or local database.
 
-~~~sh
+~~~bash
 git clone --branch fix/agent-office-chat-acceptance https://github.com/Biontra/agent-office.git
 cd agent-office
 cp .env.example .env
 OFFICE_SCHEDULER=0 make up
 ~~~
 
-Open [chat](http://127.0.0.1:8765/sohbet) on the same computer.
-[Management](http://127.0.0.1:8765/panel) shows traces and approvals.
-If the port is busy, run \`OFFICE_SCHEDULER=0 make up PORT=18765\` and use
-that port. Press **Ctrl+C** to stop the foreground server; repeat the
-command to reopen it. The clean checkout does not carry over open chat
-bubbles, local account authorizations or data from another machine.
+Open [localhost:8765/sohbet](http://127.0.0.1:8765/sohbet). If the port is
+taken, use `OFFICE_SCHEDULER=0 make up PORT=18765`. Install FFmpeg/FFprobe
+for video work. Open-ended tasks need a working local or cloud model; the page
+opening does not prove model or integration access. See the
+[model guide](https://github.com/Biontra/agent-office/blob/969a058/docs/MODEL_GUIDE.md)
+before configuring credentials. To run the code tests, use `make test`.
 
-<details>
-<summary><strong>Model setup, media dependencies, and privacy</strong></summary>
-
-- **No model key:** the UI can start; open-ended specialist jobs still
-  need at least one working remote or local model.
-- **Ollama:** start it locally and install the configured fallback
-  \`qwen3:8b\`, or set a model you already have in the relevant YAML.
-  A supported no-paid-key route does not mean all external services are free.
-- **Media and integrations:** install FFmpeg/FFprobe for video editing,
-  Node.js for 3D checks, and Whisper only if you want local audio
-  transcription. See [MCP setup](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/mcp/README.md) for optional adapters.
-- **Privacy:** use only the examples when testing a cloud model.
-  Do not copy real mailbox, bank, recording or calendar data into demos.
-  To handle private sources, configure a genuinely local chain or a
-  local reader that keeps the data out of model prompts.
-
-</details>
-
-## What to try
-
-**01 · Edit a clip.** Attach a sample video and ask:<br>
-`2 ile 4 saniye arasını kes, orijinale dokunma`<br>
-Check the proposed range, approve it, then open the new MP4. The source
-stays unchanged. The editor does not pick highlights automatically.
-
-**02 · Practice explaining physics.** Ask:<br>
-`fizik partneri iddiamı sınamak için tek soru sor cevabı verme`<br>
-You get one question instead of a solution. Continue without repeating the request.
-
-**03 · Open a 3D explanation.** Ask:<br>
-`yakın ve uzak yıldızla paralaksı 3 boyutlu sahne olarak göster`<br>
-With a working model, the answer can include a Three.js scene you can open in your browser.
-
-## Interface demo
-
-The cover illustrates the newer chat. The [archived interface walkthrough](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/media/demo.gif) shows the earlier panel with synthetic data and stub models. It is not the graded three-minute live-model demo.
-
-## How it works
+## How results and approvals flow
 
 ~~~mermaid
-flowchart TD
-    U[One local conversation] --> S[Secretary]
-    S -->|Tool needed| A[Specialists and tools]
-    S -->|Reply or clarification| R[Back to the chat]
-    A --> G[Policy and quality checks]
-    G -->|Result| R
-    G -->|Action needs approval| Q[Human approval]
-    Q --> R
-    S --> T[SQLite preferences and per-call traces]
+flowchart LR
+    User[One chat] --> Secretary
+    Secretary --> Specialists[Specialists and tools]
+    Specialists --> Check[Policy and quality checks]
+    Check -->|Read or answer| Result[Result in chat]
+    Check -->|Supported change| Approval[Human approval]
+    Approval -->|Approved| Result
+    Secretary -.-> Trace[SQLite preferences and traces]
 ~~~
 
-- [Architecture](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/architecture.md): routing, approval queue and adding an agent.
-- [MCP adapters and server](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/mcp/README.md): filesystem, web fetch, calendar, and how another client can call the Office. An unavailable adapter is not a successful MCP call.
-- [Skills](https://github.com/Biontra/agent-office/tree/978f79582ce6d101fc9b836f195ee755c1dba446/skills): three \`SKILL.md\` files, including weekly reporting, email style and Socratic questioning.
-- [Agent comparison](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/AGENTS_COMPARISON.md) and [individual cards](https://github.com/Biontra/agent-office/tree/978f79582ce6d101fc9b836f195ee755c1dba446/docs/agents): responsibilities, triggers, tools and examples.
+The video workflow keeps the original and waits for approval before rendering
+a copy. Gmail and calendar access are not required for the live review demo.
+Do not copy account credentials, personal mail, recordings or calendar data into
+a shared demo. Offline CI and historical model measurements are separate from
+the live workflows shown above.
 
-## Agents
-
-The repository defines **12 specialists and one secretary**. The default
-chains specify **11 distinct model IDs across six providers** when fallbacks,
-including local Ollama, are counted. These counts describe configuration only;
-they do not verify connectivity or performance. The private Mac review used a
-separate Gemini profile; it does not establish the multi-provider rubric.
-
-<details>
-<summary><strong>See every agent and its model chain</strong></summary>
-
-| Agent | Job | Configured primary | First configured fallback |
-| --- | --- | --- | --- |
-| Secretary | Routes requests and combines results | Groq GPT-OSS 120B | Gemini 3.6 Flash |
-| Week tracker | Extracts task dates and rules from the weekly sheet | Gemini 3.6 Flash | Groq GPT-OSS 120B |
-| Project watch | Reports Git changes and PR context | Groq GPT-OSS 120B | Gemini 3.6 Flash |
-| Planner | Plans study time around the calendar | OpenRouter Nemotron 3 Ultra \`:free\` | Groq GPT-OSS 120B |
-| Inbox | Ranks email and drafts replies | Gemini 3.5 Flash | Gemini 3.6 Flash |
-| Subscriptions | Reviews expenses and renewals from available records | Gemini 3.5 Flash | Gemini 3.6 Flash |
-| Course librarian | Locates notes with file and page references | Cohere Command R | Gemini 3.6 Flash |
-| Physics partner | Tests the user's reasoning with counter-questions | Gemini 3.5 Flash | Groq GPT-OSS 120B |
-| Recording notes | Turns a configured recording into transcript-based notes | Cloudflare Llama 3.3 70B | Gemini 3.6 Flash |
-| Video editor | Proposes cuts and renders a new clip after approval | OpenRouter Nemotron 3.5 Super VL \`:free\` | Gemini 3.6 Flash |
-| 3D explainer | Builds browser-openable Three.js explanations | OpenRouter Nemotron 3.5 Lightning \`:free\` | Gemini 3.6 Flash |
-| Quota watch | Reports usage against configured limits | Cohere Command A Plus | Gemini 3.6 Flash |
-| Quality gate | Checks outputs for unsupported claims and suspicious source text | Cohere Command A Reasoning | Gemini 3.6 Flash |
-
-All entries above also have a configured local Ollama fallback. The exact
-model identifiers and fallback order are in [office.yaml](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/office.yaml) and
-[agents/](https://github.com/Biontra/agent-office/tree/978f79582ce6d101fc9b836f195ee755c1dba446/agents). Available deployments vary with credentials and quotas.
-
-</details>
-
-## Models and cost
-
-| Mode | Cost notes |
-| --- | --- |
-| Synthetic CI / stub demo | No model API calls or model API charges |
-| Local Ollama | No per-call API charge; runs on your hardware |
-| Cloud free tier | May have quotas or eligibility limits; use only synthetic data and verify your provider's terms |
-| Cloud paid key | Provider billing applies; Office has a configurable monthly budget default of USD 5 |
-
-The budget and request counters in [office.yaml](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/office.yaml) are application
-limits, not a provider billing guarantee. [Model guide](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/MODEL_GUIDE.md)
-and [evaluation notes](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/EVAL.md) explain what earlier measurements do and
-do not support.
-
-## Testing and delivery status
-
-~~~sh
-make test
-~~~
-
-GitHub CI runs offline mock and dataset checks plus a redacted Gitleaks
-scan. The software run on [16d3f57](https://github.com/Biontra/agent-office/commit/16d3f57)
-recorded **3,411 passed, 12 skipped and 3 deselected**. That is not the
-three-model assignment benchmark.
-
-The [delivery checklist](https://github.com/Biontra/agent-office/blob/978f79582ce6d101fc9b836f195ee755c1dba446/docs/NEXA-DELIVERY.md) separates reproducible
-checks from open requirements: author-written tasks and human review,
-matched multi-model results, a separate peer installation and the
-three-minute video. No submission is implied.
-
-[MIT License](LICENSE).
+[MIT License](LICENSE)
