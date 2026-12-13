@@ -26,12 +26,12 @@ or Google Calendar account is connected to it.
 | Ask in chat | What you get |
 | --- | --- |
 | `yarına fizik quizim var yarım saatim var nasıl çalışayım` → `yok 15 dk olsun` | The same physics plan revised from 30 to 15 minutes. No calendar write. |
-| Upload the [6-second sample](docs/media/sample-input.mp4) → `ilk 2 saniyeyi kes` → approve | A [new 4-second MP4](docs/media/sample-output.mp4). The source is unchanged. |
+| Upload the [6-second basketball clip](docs/media/court-drill-input.mp4) → `ilk 2 saniyeyi kes` → approve | The [4-second MP4](docs/media/court-drill-output.mp4) starts directly with the play, without the countdown. The source is unchanged. |
 
 <p align="center">
-  <img src="docs/media/sample-output.gif" alt="Preview of the actual four-second MP4 returned by the video editor" width="480">
+  <img src="docs/media/court-drill-output.gif" alt="The trimmed clip starts immediately with an animated pick-and-roll diagram" width="480">
 </p>
-<p align="center"><em>Actual output from the approval-based cut. The source clip was generated for the rehearsal.</em></p>
+<p align="center"><em>Actual Agent Office output: the prep countdown is gone and the play starts on the first frame. The basketball animation was made for this demo.</em></p>
 
 These are verified workflows, not a single 3–4-agent run. The
 [older panel recording](docs/media/demo.gif) uses synthetic data and stub models.
