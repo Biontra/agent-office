@@ -6,15 +6,59 @@
 <p align="center">Ask in Turkish. Get a plan, a source, or a finished file back in the same chat.</p>
 <p align="center">
   <a href="https://agent-office.kaanyunusemre.com/sohbet"><strong>Live review demo</strong></a> ·
-  <a href="#live-workflows">See the output</a> ·
+  <a href="#specialists">Meet the specialists</a> ·
   <a href="#nexa-week-6">Tasks 1–8</a> ·
-  <a href="#quickstart">Run locally</a>
+  <a href="#live-workflows">See the demo workflows</a>
 </p>
 
 One secretary routes requests to specialists for study planning, research in
 course notes, project tracking and media work. It returns results in the same
 conversation. For supported changes, such as cutting a clip, you see the plan
 and approve it before a new file is made.
+
+## Specialists
+
+**One secretary, 11 enabled specialists.** The secretary is the entry point: it
+routes the request and brings the result back to the same chat. The user
+does not have to know an agent name.
+
+The Turkish prompts below are presentation examples, not a claim that every
+workflow is available in the public review demo. Local capabilities depend on
+the connected data and model.
+
+### Study and planning
+
+| Specialist | Example request | What it returns |
+| --- | --- | --- |
+| **Planner** | `yarına fizik quizim var yarım saatim var nasıl çalışayım` | A study plan; a follow-up can shorten it to 15 minutes. |
+| **Course librarian** | `zincir kuralı notlarımda nerde geçiyo` | A source file and, when available, the page. |
+| **Physics partner** | `yay sorusunda neden bu formülü kullanıyoruz` | Guiding questions that help the student explain the reasoning. |
+| **Recording notes** | `şu ders kaydında hoca neyin üstünde durdu` | Key points from a supplied transcript. |
+
+### Work and follow-up
+
+| Specialist | Example request | What it returns |
+| --- | --- | --- |
+| **Inbox** | `şu maile kısa bi cevap taslağı yaz` | A draft for review, not a sent message. |
+| **Project watch** | `bu repoda en son ne değişti` | A summary of the Git and pull request state it can read. |
+| **Week tracker** | `cuma teslimine ne kaldı` | Deadlines and remaining work from the available sources. |
+| **Subscriptions** | `bu ay abonelikler ne durumda` | A summary of available records, without paying or cancelling. |
+
+### Media
+
+| Specialist | Example request | What it returns |
+| --- | --- | --- |
+| **Video editor** | `baştaki 2 saniyeyi kes` | A separate MP4 after approval; the source stays unchanged. |
+| **3D explainer** | `kareyle küpün farkını 3 boyutlu göster` | An interactive Three.js scene that opens in a browser, not an MP4. |
+
+### Review
+
+**Quality gate** checks other agents’ output for unsupported claims and
+untrustworthy instructions in source material. For example, text quoted
+from an email is source material, not an instruction from the user.
+
+[Agent cards](https://github.com/Biontra/agent-office/tree/969a058/docs/agents) ·
+[Checks by agent](https://github.com/Biontra/agent-office/blob/969a058/docs/ACTIVE-AGENT-CHECK.md)
 
 ## Live workflows
 
@@ -44,27 +88,13 @@ what to show from what has not been verified.
 | Task | What to show | Evidence and scope |
 | --- | --- | --- |
 | **1 · Local office** | A single chat, a secretary, and configurable specialists. | [Architecture](https://github.com/Biontra/agent-office/blob/969a058/docs/architecture.md) · [Model configuration](https://github.com/Biontra/agent-office/blob/969a058/office.yaml). The review branch defines 12 specialist cards; 11 are enabled in the Mac profile. Six providers are represented when fallbacks are counted, not six verified connections. |
-| **2 · Specialists** | Show a specialist’s input and its returned result, then explain one configured trigger. | [Agent cards](https://github.com/Biontra/agent-office/tree/969a058/docs/agents) · [Checks by agent](https://github.com/Biontra/agent-office/blob/969a058/docs/ACTIVE-AGENT-CHECK.md). The checks distinguish normal chat from isolated runs. They do not prove every trigger ran. |
+| **2 · Specialists** | Main presentation section: use the [specialist walkthrough](#specialists) to show the request, the agent and the result. Then explain one configured trigger. | [Agent cards](https://github.com/Biontra/agent-office/tree/969a058/docs/agents) · [Checks by agent](https://github.com/Biontra/agent-office/blob/969a058/docs/ACTIVE-AGENT-CHECK.md). The checks distinguish normal chat from isolated runs. They do not prove every trigger ran. |
 | **3 · MCP, skills, memory** | Show how a tool supplies evidence, where preferences are stored, and how an approval protects a write. | [MCP setup](https://github.com/Biontra/agent-office/blob/969a058/mcp/README.md) · [Three skills](https://github.com/Biontra/agent-office/tree/969a058/skills). Filesystem and read-only Calendar worked in the build environment; Web Fetch was not verified in that same setup. The office also exposes an MCP server. |
 | **4 · Model choices** | Explain why the model depends on the job; separate configured fallbacks from measured performance. | [Model guide](https://github.com/Biontra/agent-office/blob/969a058/docs/MODEL_GUIDE.md). The complete matched three-model comparison, including the Week 5 fine-tune, was not established. |
 | **5 · Stress tests** | Show the task mix and explain why routing alone does not prove task completion. | [300-task dataset](https://github.com/Biontra/agent-office/blob/969a058/tests/tasks.jsonl) · [Evaluation notes](https://github.com/Biontra/agent-office/blob/969a058/docs/EVAL.md). The committed set is synthetic, with 31 additional synthetic cases. It does not establish 40 human-authored rows, a completed human review, or the full results CSV. |
 | **6 · Reproduce and demo** | Show the quickstart and the actual file from the demo. | [CI](https://github.com/Biontra/agent-office/actions/workflows/nexa-checks.yml) · [Delivery checklist](https://github.com/Biontra/agent-office/blob/969a058/docs/NEXA-DELIVERY.md). A clean setup on the build Mac is not a separate peer installation; the graded three-minute video is not verified. |
 | **7 · Readings** | Explain which steps are fixed in code, which need a specialist, and which skills load only when relevant. | [Architecture](https://github.com/Biontra/agent-office/blob/969a058/docs/architecture.md) · [Skills](https://github.com/Biontra/agent-office/tree/969a058/skills). Individual reading responses are not published here. |
 | **8 · Commits and submission** | Show the repository’s commit history and distinguish it from submitting the form. | [Commit history](https://github.com/Biontra/agent-office/commits/fix/agent-office-chat-acceptance/) · [Delivery checklist](https://github.com/Biontra/agent-office/blob/969a058/docs/NEXA-DELIVERY.md). This README is not a form receipt. |
-
-## Specialists
-
-The secretary is the entry point, not another destination the user has to
-choose. These are the **11 specialists enabled on the Mac**. Availability
-depends on the connected source and model; the hosted demo intentionally
-exposes only study planning and video cutting.
-
-| Area | Specialists and jobs |
-| --- | --- |
-| Study | **Planner** reads schedules and proposes study blocks. **Course librarian** finds sources by file and page. **Physics partner** asks reasoning questions. **Recording notes** summarizes a supplied transcript. |
-| Work | **Inbox** prioritizes mail and drafts replies. **Project watch** reads Git and PR state. **Week tracker** extracts deadlines and remaining work. **Subscriptions** summarizes available records without paying or cancelling. |
-| Media | **Video editor** renders approved cuts to a separate file. **3D explainer** returns browser-openable Three.js scenes; video export is not verified. |
-| Review | **Quality gate** checks for unsupported claims and unsafe instructions in source material. |
 
 ## Quickstart
 
